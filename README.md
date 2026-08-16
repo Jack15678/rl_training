@@ -48,6 +48,53 @@ Everyone is welcome to contribute to this repo. If you discover a bug or optimiz
   python scripts/tools/list_envs.py
   ```
 
+### Docker on a Linux GPU server
+
+The Docker image is based on the official `nvcr.io/nvidia/isaac-lab:2.3.2`
+image and includes this repository and its robot assets. The server needs an
+NVIDIA driver, Docker Engine, Docker Compose, and the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+Docker Desktop and WSL are not used on the server.
+
+Verify that Docker can access the GPU, then build the image:
+
+```bash
+nvidia-smi
+docker compose build
+```
+
+Run the environment check and the smallest training smoke test:
+
+```bash
+docker compose run --rm rl scripts/tools/list_envs.py
+docker compose run --rm rl \
+  scripts/reinforcement_learning/rsl_rl/train.py \
+  --task=Rough-Deeprobotics-Lite3-v0 \
+  --headless --num_envs=1 --max_iterations=2
+```
+
+Start a long training run in the background. Omit `--num_envs` to use the
+task default, or set it according to the server GPU memory:
+
+```bash
+docker compose run -d --name lite3-train rl \
+  scripts/reinforcement_learning/rsl_rl/train.py \
+  --task=Rough-Deeprobotics-Lite3-v0 --headless
+
+docker logs -f lite3-train
+```
+
+The repository is mounted at `/workspace/rl_training`, so checkpoints and
+TensorBoard data remain in the host `logs/` directory. To resume after the
+container stops:
+
+```bash
+docker compose run -d --name lite3-resume rl \
+  scripts/reinforcement_learning/rsl_rl/train.py \
+  --task=Rough-Deeprobotics-Lite3-v0 --headless \
+  --resume --load_run=<run_folder_name> --checkpoint=<model.pt>
+```
+
 <details>
 
 <summary>Setup as Omniverse Extension (Optional, click to expand)</summary>

@@ -1,0 +1,36 @@
+services:
+  rl:
+    build:
+      context: .
+    image: rl-training:isaaclab-2.3.2
+    gpus: all
+    init: true
+    ipc: host
+    environment:
+      ACCEPT_EULA: "Y"
+      OMNI_KIT_ACCEPT_EULA: "YES"
+      NVIDIA_DRIVER_CAPABILITIES: all
+    working_dir: /workspace/rl_training
+    volumes:
+      - .:/workspace/rl_training
+      - isaac-kit-cache:/isaac-sim/kit/cache
+      - isaac-ov-cache:/root/.cache/ov
+      - isaac-pip-cache:/root/.cache/pip
+      - isaac-gl-cache:/root/.cache/nvidia/GLCache
+      - isaac-compute-cache:/root/.nv/ComputeCache
+      - isaac-data:/root/.local/share/ov
+      - isaac-logs:/root/.nvidia-omniverse/logs
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
+
+volumes:
+  isaac-kit-cache:
+  isaac-ov-cache:
+  isaac-pip-cache:
+  isaac-gl-cache:
+  isaac-compute-cache:
+  isaac-data:
+  isaac-logs:

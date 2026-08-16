@@ -1,0 +1,9 @@
+.git
+.vscode
+logs
+outputs
+exported
+.pytest_cache
+**/__pycache__
+*.pyc
+*.dmp
