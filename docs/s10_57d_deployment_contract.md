@@ -73,7 +73,7 @@ wheel target velocity = raw * 5.0
 | 模型 | SHA-256 | 说明 |
 |---|---|---|
 | `s10_stairs_up_57d_model1800.onnx` | `232F698BC8AB4F89D84C3CD37101D3B2693AF43FF336D4D965BCFC9AA4D917A0` | 原始连续上楼能力版 |
-| `s10_stairs_stable_up_57d_model499.onnx` | `676D45A611A665799E6F41DA29B15C74D6E10E4D655CBE2FC04DE3254EA003F2` | WP18 比赛 MuJoCo 稳定微调版 |
+| [`s10_stairs_stable_up_57d_model499.onnx`](../pretrained/s10/s10_stairs_stable_up_57d_model499.onnx) | `676D45A611A665799E6F41DA29B15C74D6E10E4D655CBE2FC04DE3254EA003F2` | WP18 比赛 MuJoCo 稳定微调版，推荐优先测试 |
 | `s10_stairs_down_57d_model1000.onnx` | `53356C4258CD986456518BCA660672A92E65B3871520D780C87D234B384B4823` | 下楼能力版，尚未完成横向稳定微调 |
 
 `model1800` 的 33/33 指 11 个高度 × 3 个踏面深度的 Isaac Lab 规则楼梯矩阵，不是比赛 MuJoCo runner 的 33/33。它在当前本地比赛 runner 的 WP18 回放中也曾在 5.28/8.14 m 后失稳；stable `model499` 在同条件下 10.4 s 到顶。因此外部 runner 摔倒不能只凭姿态角判定为张量不兼容，应先用相同 observation 比较 raw 16D，再比较重排和缩放后的 16D 命令。

@@ -92,6 +92,15 @@ docker compose run --rm rl scripts/tools/list_envs.py
 /srv/rl-share/uploads      双方临时交换文件
 ```
 
+当前已发布的稳定上楼模型：
+
+```text
+/srv/rl-share/checkpoints/s10_stairs_stable_up_57d_model499.onnx
+/srv/rl-share/checkpoints/s10_stairs_stable_up_57d_model499.pt
+```
+
+ONNX SHA-256 为 `676d45a611a665799e6f41da29b15c74d6e10e4d655cbe2fc04de3254ea003f2`。两份文件属于 `rlshare` 组，`bowen` 可以直接读取；ONNX 用于比赛 runner，`.pt` 用于 Isaac Lab 回放、评估或续训。
+
 管理员发布 checkpoint：
 
 ```bash
