@@ -47,6 +47,177 @@ def terrain_levels_vel(
     return mean_level
 
 
+def s10_step_success(
+    env: ManagerBasedRLEnv,
+    env_ids: Sequence[int] | None = None,
+    front_edge_x: float = 1.0,
+    min_step_height: float = 0.15,
+    level_height_step: float = 0.025,
+    fixed_step_height: float | None = None,
+    wheel_body_pattern: str = ".*_wheel",
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Return true once all four wheel centers are on top of the platform."""
+    asset: Articulation = env.scene[asset_cfg.name]
+    terrain: TerrainImporter = env.scene.terrain
+    ids = slice(None) if env_ids is None else env_ids
+    wheel_ids = asset.find_bodies(wheel_body_pattern)[0]
+    wheel_pos = asset.data.body_pos_w[ids][:, wheel_ids] - env.scene.env_origins[ids, None, :]
+    if fixed_step_height is None:
+        step_height = min_step_height + level_height_step * terrain.terrain_levels[ids]
+    else:
+        step_height = torch.full_like(wheel_pos[:, 0, 2], fixed_step_height)
+    on_platform = ((wheel_pos[:, :, 0] > front_edge_x) & (wheel_pos[:, :, 2] > step_height[:, None])).all(dim=1)
+    upright = asset.data.projected_gravity_b[ids, 2] < -0.5
+    return on_platform & upright
+
+
+def s10_step_command_eligible(
+    env: ManagerBasedRLEnv,
+    env_ids: Sequence[int] | None = None,
+    command_name: str = "base_velocity",
+    min_forward_speed: float = 0.15,
+    max_forward_speed: float = 0.6,
+    lateral_threshold: float = 0.05,
+    yaw_threshold: float = 0.05,
+) -> torch.Tensor:
+    """Return the forward-only command mask used by the S10 step curriculum."""
+    ids = slice(None) if env_ids is None else env_ids
+    command = env.command_manager.get_command(command_name)[ids]
+    return (
+        (command[:, 0] >= min_forward_speed)
+        & (command[:, 0] <= max_forward_speed)
+        & (command[:, 1].abs() <= lateral_threshold)
+        & (command[:, 2].abs() <= yaw_threshold)
+    )
+
+
+def eligible_step_success_bonus(
+    env: ManagerBasedRLEnv,
+    env_ids: Sequence[int] | None = None,
+    command_name: str = "base_velocity",
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Reward a completed step only when the sampled command is eligible."""
+    return s10_step_command_eligible(env, env_ids, command_name=command_name) & s10_step_success(
+        env, env_ids, asset_cfg=asset_cfg
+    )
+
+
+def s10_step_terrain_levels(
+    env: ManagerBasedRLEnv,
+    env_ids: Sequence[int],
+    command_name: str = "base_velocity",
+    lateral_threshold: float = 0.05,
+    yaw_threshold: float = 0.05,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> dict[str, torch.Tensor]:
+    """Advance only eligible low-speed forward S10 step-climbing episodes."""
+    terrain: TerrainImporter = env.scene.terrain
+    eligible = s10_step_command_eligible(
+        env,
+        env_ids,
+        command_name=command_name,
+        lateral_threshold=lateral_threshold,
+        yaw_threshold=yaw_threshold,
+    )
+    success = s10_step_success(env, env_ids, asset_cfg=asset_cfg)
+    eligible_success = eligible & success
+    move_up = eligible_success & (terrain.terrain_levels[env_ids] < terrain.max_terrain_level - 1)
+    move_down = eligible & ~success
+    eligible_count = eligible.sum().clamp_min(1)
+    terrain.update_env_origins(env_ids, move_up, move_down)
+    return {
+        "mean_level": terrain.terrain_levels.float().mean(),
+        "eligible_fraction": eligible.float().mean(),
+        "eligible_success_rate": eligible_success.sum() / eligible_count,
+        "move_up_rate": move_up.sum() / eligible_count,
+        "move_down_rate": move_down.sum() / eligible_count,
+    }
+
+
+def s10_stairs_success(
+    env: ManagerBasedRLEnv,
+    env_ids: Sequence[int] | None = None,
+    top_x: float = 1.8,
+    max_lateral_speed: float | None = None,
+    max_vertical_speed: float | None = None,
+    max_tilt_rate: float | None = None,
+    wheel_body_pattern: str = ".*_wheel",
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Return true once all wheels have reached the staircase top platform."""
+    asset: Articulation = env.scene[asset_cfg.name]
+    ids = slice(None) if env_ids is None else env_ids
+    wheel_ids = asset.find_bodies(wheel_body_pattern)[0]
+    wheel_pos = asset.data.body_pos_w[ids][:, wheel_ids] - env.scene.env_origins[ids, None, :]
+    on_top = (wheel_pos[:, :, 0] > top_x).all(dim=1)
+    upright = asset.data.projected_gravity_b[ids, 2] < -0.5
+    success = on_top & upright
+    if max_lateral_speed is not None:
+        success &= asset.data.root_lin_vel_b[ids, 1].abs() < max_lateral_speed
+    if max_vertical_speed is not None:
+        success &= asset.data.root_lin_vel_b[ids, 2].abs() < max_vertical_speed
+    if max_tilt_rate is not None:
+        success &= torch.linalg.vector_norm(asset.data.root_ang_vel_b[ids, :2], dim=1) < max_tilt_rate
+    return success
+
+
+def s10_stairs_success_bonus(
+    env: ManagerBasedRLEnv,
+    top_x: float = 1.8,
+    max_lateral_speed: float | None = None,
+    max_vertical_speed: float | None = None,
+    max_tilt_rate: float | None = None,
+) -> torch.Tensor:
+    """Reward completion of a continuous staircase."""
+    return s10_stairs_success(
+        env,
+        top_x=top_x,
+        max_lateral_speed=max_lateral_speed,
+        max_vertical_speed=max_vertical_speed,
+        max_tilt_rate=max_tilt_rate,
+    )
+
+
+def s10_stairs_terrain_levels(
+    env: ManagerBasedRLEnv,
+    env_ids: Sequence[int],
+    top_x: float = 1.8,
+    max_lateral_speed: float | None = None,
+    max_vertical_speed: float | None = None,
+    max_tilt_rate: float | None = None,
+) -> dict[str, torch.Tensor]:
+    """Advance stair height after success and lower it after failure."""
+    terrain: TerrainImporter = env.scene.terrain
+    # On the very first reset, rigid-body positions may still contain stale
+    # values. Ignore those environments until they have simulated one step.
+    eligible = env.episode_length_buf[env_ids] > 0
+    success = eligible & s10_stairs_success(
+        env,
+        env_ids,
+        top_x=top_x,
+        max_lateral_speed=max_lateral_speed,
+        max_vertical_speed=max_vertical_speed,
+        max_tilt_rate=max_tilt_rate,
+    )
+    move_up = success & (terrain.terrain_levels[env_ids] < terrain.max_terrain_level - 1)
+    move_down = eligible & ~success
+    eligible_count = eligible.sum().clamp_min(1)
+    terrain.update_env_origins(env_ids, move_up, move_down)
+    mean_level = terrain.terrain_levels.float().mean()
+    from .rewards import update_gait_level_from_terrain_mean
+
+    update_gait_level_from_terrain_mean(mean_level)
+    return {
+        "mean_level": mean_level,
+        "eligible_fraction": eligible.float().mean(),
+        "success_rate": success.sum() / eligible_count,
+        "move_up_rate": move_up.sum() / eligible_count,
+        "move_down_rate": move_down.sum() / eligible_count,
+    }
+
+
 def gait_level_curve(env: ManagerBasedRLEnv, env_ids: Sequence[int]) -> torch.Tensor:
     """Return current global gait_level for logging in curriculum curves."""
     from .rewards import gait_level

@@ -30,6 +30,17 @@ class UniformThresholdVelocityCommand(mdp.UniformVelocityCommand):
     """The configuration of the command generator."""
 
     def __init__(self, cfg: mdp.UniformThresholdVelocityCommandCfg, env: ManagerBasedEnv):
+        ratios = (
+            cfg.rel_zero_vel_envs,
+            cfg.rel_only_lin_y_envs,
+            cfg.rel_only_lin_x_envs,
+            cfg.rel_only_ang_z_envs,
+            cfg.rel_positive_lin_x_envs,
+        )
+        if any(ratio < 0.0 for ratio in ratios) or sum(ratios) > 1.0:
+            raise ValueError(f"Special command sampling ratios must be non-negative and sum to <= 1, got {ratios}.")
+        if not 0.0 <= cfg.positive_lin_x_range[0] <= cfg.positive_lin_x_range[1]:
+            raise ValueError(f"positive_lin_x_range must be ordered and non-negative, got {cfg.positive_lin_x_range}.")
         super().__init__(cfg, env)
         # Additional metrics for TensorBoard.
         self.metrics["base_z"] = torch.zeros(self.num_envs, device=self.device)
@@ -113,6 +124,7 @@ class UniformThresholdVelocityCommand(mdp.UniformVelocityCommand):
         #   [rel_zero_vel,              +rel_only_lin_y        ) -> only lin_y
         #   [rel_zero_vel+rel_only_lin_y, +rel_only_lin_x      ) -> only lin_x
         #   [...,                        +rel_only_ang_z        ) -> only ang_z
+        #   [...,                        +rel_positive_lin_x    ) -> positive lin_x
         #   [...,                        1.0                    ) -> normal (no override)
         slot = r.uniform_(0.0, 1.0)
         cum = 0.0
@@ -137,10 +149,15 @@ class UniformThresholdVelocityCommand(mdp.UniformVelocityCommand):
         mask_only_ang = (slot >= cum) & (slot < cum + rel_only_ang_z)
         cum += rel_only_ang_z
 
+        # --- Positive linear x (perceptive step-climbing samples) ---
+        rel_positive_lin_x = self.cfg.rel_positive_lin_x_envs
+        mask_positive_x = (slot >= cum) & (slot < cum + rel_positive_lin_x)
+
         ids_zero = env_ids[mask_zero]
         ids_only_y = env_ids[mask_only_y]
         ids_only_x = env_ids[mask_only_x]
         ids_only_ang = env_ids[mask_only_ang]
+        ids_positive_x = env_ids[mask_positive_x]
 
         # Apply zero velocity
         if len(ids_zero) > 0:
@@ -175,6 +192,17 @@ class UniformThresholdVelocityCommand(mdp.UniformVelocityCommand):
             self.is_heading_env[ids_only_ang] = True
             if self.cfg.heading_command:
                 self.heading_target[ids_only_ang] = r_h.uniform_(*self.cfg.ranges.heading)
+            else:
+                self.is_heading_env[ids_only_ang] = False
+                self.vel_command_b[ids_only_ang, 2] = r_h.uniform_(*self._full_ranges_ang_vel_z)
+
+        # Apply positive-lin_x: vx from the configured climbing range, vy=0, wz=0
+        if len(ids_positive_x) > 0:
+            r_x = torch.empty(len(ids_positive_x), device=self.device)
+            self.vel_command_b[ids_positive_x, 0] = r_x.uniform_(*self.cfg.positive_lin_x_range)
+            self.vel_command_b[ids_positive_x, 1:] = 0.0
+            self.is_standing_env[ids_positive_x] = False
+            self.is_heading_env[ids_positive_x] = False
 
 
 @configclass
@@ -210,6 +238,12 @@ class UniformThresholdVelocityCommandCfg(mdp.UniformVelocityCommandCfg):
     vx and vy are forced to zero; heading is sampled from the full range.
     Not affected by the command-level curriculum.
     """
+
+    rel_positive_lin_x_envs: float = 0.0
+    """Fraction receiving a low-speed positive-x command. Disabled by default."""
+
+    positive_lin_x_range: tuple[float, float] = (0.15, 0.6)
+    """Velocity range used by positive-x samples."""
 
 
 class DiscreteCommandController(CommandTerm):

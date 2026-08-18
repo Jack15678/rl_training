@@ -14,6 +14,7 @@
 """Launch Isaac Sim Simulator first."""
 
 import argparse
+import json
 import os
 import sys
 
@@ -38,12 +39,45 @@ parser.add_argument(
 parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment")
 parser.add_argument("--real-time", action="store_true", default=False, help="Run in real-time, if possible.")
 parser.add_argument("--keyboard", action="store_true", default=False, help="Whether to use keyboard.")
+parser.add_argument(
+    "--eval_episodes",
+    type=int,
+    default=None,
+    help="Run the fixed S10 40 cm evaluation and exit 0 only at >=90%% success.",
+)
+parser.add_argument(
+    "--eval_s10_matrix",
+    type=int,
+    default=None,
+    metavar="EPISODES_PER_CELL",
+    help="Evaluate S10 at 15/20/25/30/40 cm and 0.15/0.30/0.45/0.60 m/s.",
+)
+parser.add_argument("--s10_snapshot", type=str, default=None, help="Save one real S10 success trajectory as JSON.")
+parser.add_argument(
+    "--s10_stairs_matrix",
+    type=str,
+    default=None,
+    metavar="OUTPUT_JSON",
+    help="Capture all 11-height x 4-count x 3-depth S10 stairs cells.",
+)
 # append RSL-RL cli arguments
 cli_args.add_rsl_rl_args(parser)
 # append AppLauncher cli args
 AppLauncher.add_app_launcher_args(parser)
 # parse the arguments
 args_cli, hydra_args = parser.parse_known_args()
+if args_cli.eval_episodes is not None and args_cli.eval_episodes <= 0:
+    parser.error("--eval_episodes must be positive.")
+if args_cli.eval_s10_matrix is not None and args_cli.eval_s10_matrix <= 0:
+    parser.error("--eval_s10_matrix must be positive.")
+if args_cli.eval_episodes is not None and args_cli.eval_s10_matrix is not None:
+    parser.error("--eval_episodes and --eval_s10_matrix are mutually exclusive.")
+if args_cli.s10_snapshot is not None and args_cli.eval_s10_matrix is None:
+    parser.error("--s10_snapshot requires --eval_s10_matrix.")
+if args_cli.s10_stairs_matrix is not None and (
+    args_cli.eval_episodes is not None or args_cli.eval_s10_matrix is not None
+):
+    parser.error("--s10_stairs_matrix cannot be combined with another evaluation mode.")
 # always enable cameras to record video
 if args_cli.video:
     args_cli.enable_cameras = True
@@ -65,7 +99,7 @@ import platform
 from packaging import version
 
 # check minimum supported rsl-rl version
-RSL_RL_VERSION = "3.0.1"
+RSL_RL_VERSION = "5.0.1"
 installed_version = metadata.version("rsl-rl-lib")
 if version.parse(installed_version) < version.parse(RSL_RL_VERSION):
     if platform.system() == "Windows":
@@ -109,13 +143,318 @@ from isaaclab_rl.rsl_rl import (
     RslRlVecEnvWrapper,
     export_policy_as_jit,
     export_policy_as_onnx,
-    handle_deprecated_rsl_rl_cfg,
 )
 from isaaclab_tasks.utils import get_checkpoint_path
 from isaaclab_tasks.utils.hydra import hydra_task_config
 
 import rl_training.tasks  # noqa: F401
 from rl_training.envs.amp_locomotion_env import AmpLocomotionEnv, AmpRslRlVecEnvWrapper
+from rl_training.tasks.manager_based.locomotion.velocity.mdp.curriculums import s10_stairs_success, s10_step_success
+
+
+def evaluate_s10_step(env, policy, num_episodes: int) -> int:
+    """Evaluate deterministic S10 crossings on the fixed 40 cm task."""
+    obs, _ = env.reset()
+    base_env = env.unwrapped
+    episode_success = torch.zeros(base_env.num_envs, dtype=torch.bool, device=base_env.device)
+    success_time = torch.full((base_env.num_envs,), -1.0, device=base_env.device)
+    completed = successes = falls = 0
+    crossing_times = []
+
+    while completed < num_episodes and simulation_app.is_running():
+        success_now = s10_step_success(base_env, fixed_step_height=0.40)
+        first_success = success_now & ~episode_success
+        success_time[first_success] = base_env.episode_length_buf[first_success] * base_env.step_dt
+        episode_success |= success_now
+        with torch.inference_mode():
+            obs, _, dones, extras = env.step(policy(obs))
+
+        done_ids = torch.nonzero(dones, as_tuple=False).flatten()
+        if done_ids.numel() == 0:
+            continue
+        selected = done_ids[: num_episodes - completed]
+        selected_success = episode_success[selected]
+        fallen = base_env.termination_manager.get_term("bad_orientation_2")[selected]
+        successes += int(selected_success.sum().item())
+        falls += int(fallen.sum().item())
+        crossing_times.extend(success_time[selected][selected_success].tolist())
+        completed += selected.numel()
+        episode_success[done_ids] = False
+        success_time[done_ids] = -1.0
+
+    success_rate = successes / num_episodes
+    mean_time = sum(crossing_times) / len(crossing_times) if crossing_times else float("nan")
+    print(
+        f"[S10 EVAL] episodes={completed} successes={successes} falls={falls} "
+        f"success_rate={success_rate:.1%} mean_crossing_time_s={mean_time:.3f}",
+        flush=True,
+    )
+    return 0 if completed == num_episodes and success_rate >= 0.90 else 1
+
+
+def evaluate_s10_matrix(env, policy, episodes_per_cell: int, snapshot_path: str | None = None) -> int:
+    """Evaluate one deterministic episode per environment across the S10 height-speed matrix."""
+    heights = (0.15, 0.20, 0.25, 0.30, 0.40)
+    speeds = (0.15, 0.30, 0.45, 0.60)
+    cells = [(height, speed) for height in heights for speed in speeds]
+    base_env = env.unwrapped
+    expected_envs = len(cells) * episodes_per_cell
+    if base_env.num_envs != expected_envs:
+        raise ValueError(f"S10 matrix requires {expected_envs} envs, got {base_env.num_envs}.")
+
+    cell_heights = torch.tensor(
+        [height for height, _ in cells], device=base_env.device
+    ).repeat_interleave(episodes_per_cell)
+    cell_speeds = torch.tensor(
+        [speed for _, speed in cells], device=base_env.device
+    ).repeat_interleave(episodes_per_cell)
+    terrain = base_env.scene.terrain
+    terrain.terrain_levels[:] = torch.round((cell_heights - 0.15) / 0.025).long()
+    terrain.env_origins[:] = terrain.terrain_origins[terrain.terrain_levels, terrain.terrain_types]
+    env.reset()
+
+    command = base_env.command_manager.get_term("base_velocity")
+    active = torch.ones(base_env.num_envs, dtype=torch.bool, device=base_env.device)
+    episode_success = torch.zeros_like(active)
+    geometric_success = torch.zeros_like(active)
+    legacy_success = torch.zeros_like(active)
+    contact_success = torch.zeros_like(active)
+    success_time = torch.full((base_env.num_envs,), -1.0, device=base_env.device)
+    fell = torch.zeros_like(active)
+    out_of_bounds = torch.zeros_like(active)
+    robot = base_env.scene["robot"]
+    wheel_ids = robot.find_bodies(".*_wheel")[0]
+    contact_sensor = base_env.scene["contact_forces"]
+    contact_ids = contact_sensor.find_bodies(".*_wheel")[0]
+    snapshot = None
+    snapshot_cell_mask = (
+        torch.isclose(cell_heights, torch.tensor(0.15, device=base_env.device))
+        & torch.isclose(cell_speeds, torch.tensor(0.45, device=base_env.device))
+    )
+    snapshot_env_ids = torch.nonzero(snapshot_cell_mask, as_tuple=False).flatten()
+    trajectory_samples = []
+    matrix_step = 0
+
+    while active.any() and simulation_app.is_running():
+        command.vel_command_b.zero_()
+        command.vel_command_b[:, 0] = cell_speeds
+        command.is_standing_env[:] = False
+        command.is_heading_env[:] = False
+        obs = env.get_observations()
+
+        success_now = active & s10_step_success(base_env)
+        contact_now = success_now & (
+            contact_sensor.data.current_contact_time[:, contact_ids] > 0.0
+        ).all(dim=1)
+        contact_success |= contact_now
+        if snapshot is None and snapshot_path is not None:
+            if matrix_step % 2 == 0:
+                target_body_pos = (
+                    robot.data.body_pos_w[snapshot_env_ids]
+                    - base_env.scene.env_origins[snapshot_env_ids, None, :]
+                )
+                trajectory_samples.append(
+                    (matrix_step * base_env.step_dt, target_body_pos.detach().cpu())
+                )
+            target = contact_now & snapshot_cell_mask
+            target_ids = torch.nonzero(target, as_tuple=False).flatten()
+            if target_ids.numel():
+                env_id = int(target_ids[0].item())
+                target_index = int(torch.nonzero(snapshot_env_ids == env_id, as_tuple=False)[0].item())
+                body_pos = robot.data.body_pos_w[env_id] - base_env.scene.env_origins[env_id]
+                success_time_s = float(base_env.episode_length_buf[env_id].item() * base_env.step_dt)
+                if not trajectory_samples or abs(trajectory_samples[-1][0] - success_time_s) > 1e-9:
+                    target_body_pos = (
+                        robot.data.body_pos_w[snapshot_env_ids]
+                        - base_env.scene.env_origins[snapshot_env_ids, None, :]
+                    )
+                    trajectory_samples.append((success_time_s, target_body_pos.detach().cpu()))
+                snapshot = {
+                    "height_m": 0.15,
+                    "speed_mps": 0.45,
+                    "time_s": success_time_s,
+                    "env_id": env_id,
+                    "condition": "four_wheel_geometry_upright_and_four_contacts",
+                    "trajectory_fps": round(1.0 / (2.0 * base_env.step_dt)),
+                    "trajectory": [
+                        {
+                            "time_s": round(float(time_s), 6),
+                            "body_positions_xyz": {
+                                name: [round(float(value), 6) for value in position]
+                                for name, position in zip(
+                                    robot.body_names, frame_positions[target_index].tolist()
+                                )
+                            },
+                        }
+                        for time_s, frame_positions in trajectory_samples
+                    ],
+                    "body_positions_xyz": {
+                        name: [round(float(value), 6) for value in position]
+                        for name, position in zip(robot.body_names, body_pos.tolist())
+                    },
+                    "wheel_contacts": {
+                        name: bool(value)
+                        for name, value in zip(
+                            contact_sensor.body_names,
+                            (contact_sensor.data.current_contact_time[env_id] > 0.0).tolist(),
+                        )
+                        if "wheel" in name
+                    },
+                }
+        wheel_pos = robot.data.body_pos_w[:, wheel_ids] - base_env.scene.env_origins[:, None, :]
+        geometric_success |= active & (
+            (wheel_pos[:, :, 0] > 1.0) & (wheel_pos[:, :, 2] > cell_heights[:, None])
+        ).all(dim=1)
+        root_pos = robot.data.root_pos_w - base_env.scene.env_origins
+        legacy_success |= (
+            active
+            & (root_pos[:, 0] > 1.0)
+            & (root_pos[:, 2] > 0.5 + 0.5 * cell_heights)
+            & (robot.data.projected_gravity_b[:, 2] < -0.5)
+        )
+        first_success = success_now & ~episode_success
+        success_time[first_success] = base_env.episode_length_buf[first_success] * base_env.step_dt
+        episode_success |= success_now
+        with torch.inference_mode():
+            _, _, dones, _ = env.step(policy(obs))
+        matrix_step += 1
+
+        finished = active & dones.bool()
+        if finished.any():
+            fell[finished] = base_env.termination_manager.get_term("bad_orientation_2")[finished]
+            out_of_bounds[finished] = base_env.termination_manager.get_term("terrain_out_of_bounds")[finished]
+            active[finished] = False
+
+    for cell_index, (height, speed) in enumerate(cells):
+        start = cell_index * episodes_per_cell
+        stop = start + episodes_per_cell
+        successes = int(episode_success[start:stop].sum().item())
+        geometric = int(geometric_success[start:stop].sum().item())
+        legacy = int(legacy_success[start:stop].sum().item())
+        contact = int(contact_success[start:stop].sum().item())
+        falls = int(fell[start:stop].sum().item())
+        bounds = int(out_of_bounds[start:stop].sum().item())
+        times = success_time[start:stop]
+        times = times[times >= 0.0]
+        mean_time = times.mean().item() if times.numel() else float("nan")
+        print(
+            f"[S10 MATRIX] height_cm={height * 100:.0f} speed={speed:.2f} "
+            f"episodes={episodes_per_cell} successes={successes} success_rate={successes / episodes_per_cell:.1%} "
+            f"contact_rate={contact / episodes_per_cell:.1%} raw_geometric_rate={geometric / episodes_per_cell:.1%} "
+            f"legacy_rate={legacy / episodes_per_cell:.1%} "
+            f"falls={falls} out_of_bounds={bounds} mean_crossing_time_s={mean_time:.3f}",
+            flush=True,
+        )
+    if snapshot_path is not None:
+        if snapshot is None:
+            raise RuntimeError("No 15 cm, 0.45 m/s four-wheel-contact success was captured.")
+        snapshot_dir = os.path.dirname(snapshot_path)
+        if snapshot_dir:
+            os.makedirs(snapshot_dir, exist_ok=True)
+        with open(snapshot_path, "w", encoding="utf-8") as snapshot_file:
+            json.dump(snapshot, snapshot_file, indent=2)
+        print(f"[S10 SNAPSHOT] saved={snapshot_path}", flush=True)
+    return 0 if not active.any() else 1
+
+
+def capture_s10_stairs_matrix(env, policy, output_path: str) -> int:
+    """Capture all 11 heights, four step counts, and three tread depths."""
+    base_env = env.unwrapped
+    matrix_size = 11 * 4 * 3
+    if base_env.num_envs != matrix_size:
+        raise ValueError(f"S10 stairs matrix requires {matrix_size} envs, got {base_env.num_envs}.")
+
+    levels = torch.arange(11, device=base_env.device).repeat(12)
+    types = torch.arange(12, device=base_env.device).repeat_interleave(11)
+    heights = 0.08 + 0.01 * levels.float()
+    depths = torch.tensor((0.25, 0.30, 0.40) * 4, device=base_env.device).repeat_interleave(11)
+    step_counts = torch.tensor((6, 10, 14, 18), device=base_env.device).repeat_interleave(33)
+    terrain = base_env.scene.terrain
+    terrain.terrain_levels[:] = levels
+    terrain.terrain_types[:] = types
+    terrain.env_origins[:] = terrain.terrain_origins[levels, types]
+    env.reset()
+    # Refresh rigid-body and termination buffers after moving every environment
+    # to its fixed matrix cell, then start all rollouts from the same clean state.
+    env.step(torch.zeros((matrix_size, 16), device=base_env.device))
+    env.reset()
+
+    command = base_env.command_manager.get_term("base_velocity")
+    robot = base_env.scene["robot"]
+    active = torch.ones(matrix_size, dtype=torch.bool, device=base_env.device)
+    succeeded = torch.zeros_like(active)
+    success_time = torch.full((matrix_size,), -1.0, device=base_env.device)
+    reasons = ["incomplete"] * matrix_size
+    trajectories = [[] for _ in range(matrix_size)]
+    matrix_step = 0
+
+    while active.any() and simulation_app.is_running():
+        command.vel_command_b.zero_()
+        command.vel_command_b[:, 0] = 0.35
+        command.is_standing_env[:] = False
+        command.is_heading_env[:] = False
+        obs = env.get_observations()
+
+        positions = (robot.data.body_pos_w - base_env.scene.env_origins[:, None, :]).detach().cpu()
+        for env_id in torch.nonzero(active, as_tuple=False).flatten().tolist():
+            trajectories[env_id].append(positions[env_id].tolist())
+
+        success_now = active & s10_stairs_success(base_env, top_x=8.0) if matrix_step else torch.zeros_like(active)
+        first_success = success_now & ~succeeded
+        success_time[first_success] = matrix_step * base_env.step_dt
+        succeeded |= success_now
+
+        with torch.inference_mode():
+            _, _, dones, _ = env.step(policy(obs))
+        matrix_step += 1
+
+        finished = active & dones.bool()
+        if finished.any():
+            success_term = base_env.termination_manager.get_term("stairs_success")
+            late_success = finished & success_term & ~succeeded
+            success_time[late_success] = matrix_step * base_env.step_dt
+            succeeded |= finished & success_term
+            fell = base_env.termination_manager.get_term("bad_orientation_2")
+            bounds = base_env.termination_manager.get_term("terrain_out_of_bounds")
+            for env_id in torch.nonzero(finished, as_tuple=False).flatten().tolist():
+                reasons[env_id] = (
+                    "success"
+                    if succeeded[env_id]
+                    else "fall"
+                    if fell[env_id]
+                    else "out_of_bounds"
+                    if bounds[env_id]
+                    else "timeout"
+                )
+            active[finished] = False
+
+    capture = {
+        "command_mps": 0.35,
+        "sample_dt": base_env.step_dt,
+        "body_names": robot.body_names,
+        "cells": [
+            {
+                "height_m": round(float(heights[i].item()), 3),
+                "depth_m": round(float(depths[i].item()), 3),
+                "step_count": int(step_counts[i].item()),
+                "success": bool(succeeded[i].item()),
+                "success_time_s": round(float(success_time[i].item()), 3),
+                "termination": reasons[i],
+                "trajectory": trajectories[i],
+            }
+            for i in range(matrix_size)
+        ],
+    }
+    output_dir = os.path.dirname(output_path)
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
+    with open(output_path, "w", encoding="utf-8") as output_file:
+        json.dump(capture, output_file)
+    print(
+        f"[S10 STAIRS MATRIX] saved={output_path} successes={int(succeeded.sum().item())}/{matrix_size}",
+        flush=True,
+    )
+    return 0 if not active.any() else 1
 
 
 def _phase_traj_body(
@@ -180,21 +519,59 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     task_name = args_cli.task.split(":")[-1]
     # override configurations with non-hydra CLI arguments
     agent_cfg = cli_args.update_rsl_rl_cfg(agent_cfg, args_cli)
-    env_cfg.scene.num_envs = args_cli.num_envs if args_cli.num_envs is not None else 50
+    if args_cli.s10_stairs_matrix is not None:
+        default_num_envs = 132
+    elif args_cli.eval_s10_matrix is not None:
+        default_num_envs = 20 * args_cli.eval_s10_matrix
+    else:
+        default_num_envs = min(args_cli.eval_episodes, 100) if args_cli.eval_episodes is not None else 50
+    env_cfg.scene.num_envs = args_cli.num_envs if args_cli.num_envs is not None else default_num_envs
 
     runner_class_name = getattr(agent_cfg, "class_name", "OnPolicyRunner")
     is_custom_runner = runner_class_name not in ("OnPolicyRunner", "DistillationRunner")
-    # handle deprecated configurations (convert old policy format to new actor/critic format)
-    agent_cfg = handle_deprecated_rsl_rl_cfg(agent_cfg, installed_version)
-
     # set the environment seed
     # note: certain randomizations occur in the environment initialization so we set the seed here
     env_cfg.seed = agent_cfg.seed
     env_cfg.sim.device = args_cli.device if args_cli.device is not None else env_cfg.sim.device
 
+    if args_cli.eval_s10_matrix is not None:
+        terrain = env_cfg.scene.terrain.terrain_generator
+        terrain.num_rows = 11
+        terrain.num_cols = 1
+        terrain.curriculum = True
+        terrain.difficulty_range = (0.0, 1.0)
+        env_cfg.scene.terrain.max_init_terrain_level = 0
+
+    if args_cli.s10_stairs_matrix is not None:
+        terrain = env_cfg.scene.terrain.terrain_generator
+        terrain.num_rows = 11
+        terrain.num_cols = 12
+        terrain.curriculum = True
+        terrain.difficulty_range = (0.0, 1.0)
+        env_cfg.scene.terrain.max_init_terrain_level = 0
+        for event_name in (
+            "randomize_rigid_body_material",
+            "randomize_rigid_body_mass",
+            "randomize_rigid_body_mass_base",
+            "randomize_rigid_body_inertia",
+            "randomize_com_positions",
+            "randomize_actuator_gains",
+        ):
+            if hasattr(env_cfg.events, event_name):
+                setattr(env_cfg.events, event_name, None)
+        env_cfg.events.randomize_reset_base.params = {
+            "pose_range": {axis: (0.0, 0.0) for axis in ("x", "y", "z", "roll", "pitch", "yaw")},
+            "velocity_range": {axis: (0.0, 0.0) for axis in ("x", "y", "z", "roll", "pitch", "yaw")},
+        }
+
     # spawn the robot randomly in the grid (instead of their terrain levels)
     # reduce the number of terrains to save memory
-    if env_cfg.scene.terrain.terrain_generator is not None:
+    if (
+        env_cfg.scene.terrain.terrain_generator is not None
+        and args_cli.eval_episodes is None
+        and args_cli.eval_s10_matrix is None
+        and args_cli.s10_stairs_matrix is None
+    ):
         env_cfg.scene.terrain.terrain_generator.num_rows = 5
         env_cfg.scene.terrain.terrain_generator.num_cols = 5
         env_cfg.scene.terrain.terrain_generator.curriculum = False
@@ -263,13 +640,36 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     print(f"[INFO]: Loading model checkpoint from: {resume_path}")
     # load previously trained model
     # convert config to dict and create runner
-    train_cfg = agent_cfg.to_dict()
+    train_cfg = cli_args.convert_rsl_rl_cfg_dict(agent_cfg.to_dict())
     runner_class = resolve_callable(runner_class_name) if is_custom_runner else OnPolicyRunner
     ppo_runner = runner_class(env, train_cfg, log_dir=None, device=agent_cfg.device)
     ppo_runner.load(resume_path)
 
     # obtain the trained policy for inference
     policy = ppo_runner.get_inference_policy(device=env.unwrapped.device)
+
+    if args_cli.s10_stairs_matrix is not None:
+        if task_name != "Stairs-57D-Deeprobotics-S10-v0":
+            raise ValueError("--s10_stairs_matrix requires --task=Stairs-57D-Deeprobotics-S10-v0")
+        exit_code = capture_s10_stairs_matrix(env, policy, args_cli.s10_stairs_matrix)
+        env.close()
+        os._exit(exit_code)
+
+    if args_cli.eval_s10_matrix is not None:
+        if task_name != "Step-Eval-Perceptive-Deeprobotics-S10-v0":
+            raise ValueError("--eval_s10_matrix requires --task=Step-Eval-Perceptive-Deeprobotics-S10-v0")
+        exit_code = evaluate_s10_matrix(env, policy, args_cli.eval_s10_matrix, args_cli.s10_snapshot)
+        env.close()
+        os._exit(exit_code)
+
+    if args_cli.eval_episodes is not None:
+        if task_name != "Step-Eval-Perceptive-Deeprobotics-S10-v0":
+            raise ValueError("--eval_episodes requires --task=Step-Eval-Perceptive-Deeprobotics-S10-v0")
+        exit_code = evaluate_s10_step(env, policy, args_cli.eval_episodes)
+        env.close()
+        # Hydra/Kit swallow SystemExit during teardown, so terminate only after
+        # the flushed summary and env cleanup to preserve the threshold code.
+        os._exit(exit_code)
 
     export_model_dir = os.path.join(os.path.dirname(resume_path), "exported")
 

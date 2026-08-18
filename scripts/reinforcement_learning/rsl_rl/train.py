@@ -35,6 +35,7 @@ parser.add_argument(
 )
 parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment")
 parser.add_argument("--max_iterations", type=int, default=None, help="RL Policy training iterations.")
+parser.add_argument("--actor_onnx", type=str, default=None, help="Warm-start only the actor from a 57-D ONNX policy.")
 parser.add_argument(
     "--distributed", action="store_true", default=False, help="Run training with multiple GPUs or nodes."
 )
@@ -43,6 +44,8 @@ cli_args.add_rsl_rl_args(parser)
 # append AppLauncher cli args
 AppLauncher.add_app_launcher_args(parser)
 args_cli, hydra_args = parser.parse_known_args()
+if args_cli.actor_onnx and args_cli.resume:
+    parser.error("--actor_onnx and --resume are mutually exclusive; warm-start creates a fresh PPO run.")
 
 # always enable cameras to record video
 if args_cli.video:
@@ -68,7 +71,7 @@ import platform
 from packaging import version
 
 # check minimum supported rsl-rl version
-RSL_RL_VERSION = "3.0.1"
+RSL_RL_VERSION = "5.0.1"
 installed_version = metadata.version("rsl-rl-lib")
 if version.parse(installed_version) < version.parse(RSL_RL_VERSION):
     if platform.system() == "Windows":
@@ -100,12 +103,14 @@ from isaaclab.envs import (
 )
 from isaaclab.utils.dict import print_dict
 from isaaclab.utils.io import dump_yaml
-from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg, RslRlVecEnvWrapper, handle_deprecated_rsl_rl_cfg
+from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg, RslRlVecEnvWrapper
 from isaaclab_tasks.utils import get_checkpoint_path
 from isaaclab_tasks.utils.hydra import hydra_task_config
 
 import rl_training.tasks  # noqa: F401
 from rl_training.envs.amp_locomotion_env import AmpLocomotionEnv, AmpRslRlVecEnvWrapper
+
+from onnx_actor_warmstart import warmstart_actor_mlp
 
 torch.backends.cuda.matmul.allow_tf32 = True
 torch.backends.cudnn.allow_tf32 = True
@@ -118,6 +123,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     """Train with RSL-RL agent."""
     # override configurations with non-hydra CLI arguments
     agent_cfg = cli_args.update_rsl_rl_cfg(agent_cfg, args_cli)
+    if args_cli.actor_onnx and agent_cfg.resume:
+        raise ValueError("--actor_onnx and --resume are mutually exclusive; warm-start creates a fresh PPO run.")
     env_cfg.scene.num_envs = args_cli.num_envs if args_cli.num_envs is not None else env_cfg.scene.num_envs
     agent_cfg.max_iterations = (
         args_cli.max_iterations if args_cli.max_iterations is not None else agent_cfg.max_iterations
@@ -125,9 +132,6 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
     runner_class_name = getattr(agent_cfg, "class_name", "OnPolicyRunner")
     is_custom_runner = runner_class_name not in ("OnPolicyRunner", "DistillationRunner")
-    # handle deprecated configurations (convert old policy format to new actor/critic format)
-    agent_cfg = handle_deprecated_rsl_rl_cfg(agent_cfg, installed_version)
-
     # set the environment seed
     # note: certain randomizations occur in the environment initialization so we set the seed here
     env_cfg.seed = agent_cfg.seed
@@ -186,7 +190,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
 
     # convert config to dict and create runner
-    train_cfg = agent_cfg.to_dict()
+    train_cfg = cli_args.convert_rsl_rl_cfg_dict(agent_cfg.to_dict())
     runner_class = resolve_callable(runner_class_name) if is_custom_runner else OnPolicyRunner
     runner = runner_class(env, train_cfg, log_dir=log_dir, device=agent_cfg.device)
     
@@ -197,6 +201,19 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         print(f"[INFO]: Loading model checkpoint from: {resume_path}")
         # load previously trained model
         runner.load(resume_path)
+    elif args_cli.actor_onnx:
+        actor_onnx_path = os.path.abspath(os.path.expanduser(args_cli.actor_onnx))
+        if not os.path.isfile(actor_onnx_path):
+            raise FileNotFoundError(f"Actor ONNX file does not exist: {actor_onnx_path}")
+        warmstart_actor_mlp(actor_onnx_path, runner.alg.actor.mlp)
+        warmstart_path = os.path.join(log_dir, "model_0_actor_warmstart.pt")
+        if getattr(runner, "gpu_global_rank", 0) == 0:
+            os.makedirs(log_dir, exist_ok=True)
+            checkpoint = runner.alg.save()
+            checkpoint["iter"] = runner.current_learning_iteration
+            checkpoint["infos"] = None
+            torch.save(checkpoint, warmstart_path)
+            print(f"[INFO] Saved fresh actor warm-start checkpoint: {warmstart_path}")
 
     # dump the configuration into log-directory
     dump_yaml(os.path.join(log_dir, "params", "env.yaml"), env_cfg)

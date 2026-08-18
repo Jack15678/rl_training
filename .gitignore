@@ -40,3 +40,9 @@ _build
 CLAUDE.md
 
 **/usd/*
+!source/rl_training/rl_training/assets/data/S10/usd/
+!source/rl_training/rl_training/assets/data/S10/usd/**
+
+# Local credentials
+.env
+.env.*

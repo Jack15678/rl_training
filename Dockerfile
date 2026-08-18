@@ -8,7 +8,10 @@ COPY . .
 # project dependencies explicitly only if a non-RSL workflow needs them.
 RUN /workspace/isaaclab/isaaclab.sh -p -m pip install \
     --no-cache-dir \
+    --no-build-isolation \
     --no-deps \
+    --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
+    rsl-rl-lib==5.0.1 \
     -e /workspace/rl_training/source/rl_training
 
 ENTRYPOINT ["/workspace/isaaclab/isaaclab.sh", "-p"]

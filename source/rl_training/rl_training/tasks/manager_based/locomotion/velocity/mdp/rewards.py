@@ -76,6 +76,28 @@ def track_lin_vel_xy_exp(
     return reward
 
 
+def s10_stairs_forward_progress(
+    env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")
+) -> torch.Tensor:
+    """Reward velocity toward the fixed +x staircase top."""
+    asset: Articulation = env.scene[asset_cfg.name]
+    return torch.clamp(asset.data.root_lin_vel_w[:, 0], min=-1.0, max=1.0)
+
+
+def s10_stairs_stall(
+    env: ManagerBasedRLEnv,
+    min_speed: float = 0.08,
+    start_x: float = 0.25,
+    top_x: float = 1.8,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Penalize stopping between the staircase entrance and top."""
+    asset: Articulation = env.scene[asset_cfg.name]
+    local_x = asset.data.root_pos_w[:, 0] - env.scene.env_origins[:, 0]
+    on_stairs = (local_x > start_x) & (local_x < top_x)
+    return (on_stairs & (asset.data.root_lin_vel_w[:, 0] < min_speed)).float()
+
+
 def joint_torques_l2(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
     """Penalize joint torques (curriculum-scaled by gait_level)."""
     asset: Articulation = env.scene[asset_cfg.name]

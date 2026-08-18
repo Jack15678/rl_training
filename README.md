@@ -51,10 +51,28 @@ Everyone is welcome to contribute to this repo. If you discover a bug or optimiz
 ### Docker on a Linux GPU server
 
 The Docker image is based on the official `nvcr.io/nvidia/isaac-lab:2.3.2`
-image and includes this repository and its robot assets. The server needs an
+image, pins RSL-RL 5.0.1, and uses the Tsinghua PyPI mirror during the build.
+It includes this repository and its robot assets. The server needs an
 NVIDIA driver, Docker Engine, Docker Compose, and the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 Docker Desktop and WSL are not used on the server.
+
+The current maintainer server is reached through the local SSH alias
+`paratera-isaac-cloud`. Its address and credentials stay in `~/.ssh/config`
+and are not stored in this repository:
+
+```bash
+ssh paratera-isaac-cloud
+cd /home/ubuntu/rl_training
+tail -f docker-build.log
+```
+
+The separate `bowen` account, file-transfer commands, shared checkpoint
+directories, and concurrent validation workflow are documented in
+[GPU server collaboration](docs/server_collaboration.md).
+
+The retired container-cloud instance is no longer used. All server commands
+below are run from `/home/ubuntu/rl_training` on the GPU cloud server.
 
 Verify that Docker can access the GPU, then build the image:
 
@@ -194,6 +212,10 @@ tensorboard --logdir=logs
 ```
 
 ## Export Policy to ONNX (without Isaac Sim)
+
+For the S10 stair policies, read the exact 57D observation, joint order,
+action scaling, default pose, clipping, and `last_action` contract in
+[S10 57D deployment contract](docs/s10_57d_deployment_contract.md).
 
 Export a trained checkpoint to ONNX directly from the `.pt` file — no Isaac Sim or environment setup required:
 

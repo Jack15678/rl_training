@@ -2,6 +2,7 @@ services:
   rl:
     build:
       context: .
+      network: host
     image: rl-training:isaaclab-2.3.2
     gpus: all
     init: true
