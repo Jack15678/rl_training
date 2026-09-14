@@ -32,7 +32,7 @@ def s10_downstairs_terrain(difficulty: float, cfg: MeshPyramidStairsTerrainCfg):
             (cfg.size[1] - 2 * cfg.border_width - cfg.platform_width) // (2 * cfg.step_width) + 1,
         )
     )
-    return meshes, np.array((9.3, cfg.size[1] / 2.0, (num_steps + 1) * step_height))
+    return meshes, np.array((cfg.size[0] / 2.0 + 0.3, cfg.size[1] / 2.0, (num_steps + 1) * step_height))
 
 
 @configclass
@@ -171,3 +171,53 @@ class DeeproboticsS10StairsStable57DEnvCfg(DeeproboticsS10Stairs57DEnvCfg):
         command.ranges.lin_vel_x = (0.15, 0.40)
         command.ranges.lin_vel_y = (-0.12, 0.12)
         command.ranges.ang_vel_z = (-0.25, 0.25)
+
+
+@configclass
+class DeeproboticsS10StairsStraightStable57DEnvCfg(DeeproboticsS10StairsStable57DEnvCfg):
+    """Straight-first upstairs refinement with recoverable edge excursions."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        # S10 nominal outer wheel span is 0.408 m. The ten-entry pattern gives
+        # a 30/30/30/10% mix of 1.8x/1.5x/1.3x/1.2x logical stair widths.
+        corridor_widths = (0.735, 0.735, 0.735, 0.612, 0.612, 0.612, 0.531, 0.531, 0.531, 0.490)
+        corridor_schedule = {
+            "corridor_widths": corridor_widths,
+            "start_width": 1.20,
+            "curriculum_steps": 9600,
+        }
+        self.events.randomize_reset_base.params["pose_range"]["y"] = (-0.03, 0.03)
+        self.rewards.stairs_lateral_overflow = RewTerm(
+            func=mdp.s10_stairs_lateral_overflow,
+            weight=-10.0,
+            params={"corridor_widths": corridor_widths, "max_overflow": 0.20},
+        )
+        # RewardManager multiplies this one-step terminal event by dt=0.02.
+        self.rewards.is_terminated = RewTerm(func=mdp.is_terminated, weight=-250.0)
+        self.terminations.stairs_edge_failure = DoneTerm(
+            func=mdp.s10_stairs_edge_failure,
+            params={**corridor_schedule, "termination_start_step": 3600, "grace_period_s": 0.20},
+        )
+
+        command = self.commands.base_velocity
+        command.heading_command = False
+        command.rel_heading_envs = 0.0
+        command.rel_only_lin_x_envs = 0.80
+
+
+@configclass
+class DeeproboticsS10StairsDownStable57DEnvCfg(DeeproboticsS10StairsStable57DEnvCfg):
+    """Low-impact, correction-capable downstairs fine-tuning task."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.terrain.terrain_generator = S10_DOWNSTAIRS_TERRAINS_CFG.copy()
+        for term in (
+            self.rewards.stairs_stall,
+            self.rewards.stairs_success_bonus,
+            self.terminations.stairs_success,
+            self.curriculum.terrain_levels,
+        ):
+            term.params["top_x"] = 7.9
+        self.commands.base_velocity.ranges.lin_vel_x = (0.20, 0.40)

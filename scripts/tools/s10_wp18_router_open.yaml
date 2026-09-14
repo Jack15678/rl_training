@@ -1,0 +1,10 @@
+strategy_router:
+  ros__parameters:
+    climb_enabled: false
+    stairs57_enabled: true
+    stairs57_segments: [17, 18, 18, 19]
+    stairs57_command_forward: 0.35
+    stairs57_navigation_lateral_limit: 0.0
+    stairs57_navigation_yaw_rate_limit: 0.0
+    stairs57_entry_speed_min: 0.20
+    stairs57_entry_speed_max: 0.40

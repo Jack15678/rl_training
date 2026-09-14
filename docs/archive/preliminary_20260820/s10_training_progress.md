@@ -28,11 +28,11 @@
 | 2026-08-16 | 4096 env × 100 iterations，四轮接触平台即成功终止 | 退出码 0，无 OOM/NaN/device-lost；9,830,400 steps；平均约 18.2k steps/s；eligible 平均 58.8%，严格四轮 eligible success 平均 0.44%、最高 2.81%、最终 0.83%；level mean 最高 0.0114、最终 0.0113；最终加速度惩罚合计 `-2.87`、跟踪奖励合计 `+2.76` | 成功终止与 curriculum 能正常联动，后半程成功信号增加但仍稀疏；新旧成功定义严格程度不同，不能直接用百分比横比；尚不能从未分桶日志判断是否应提高速度下限 |
 | 2026-08-16 | `model_99`，固定 40 cm、`vx=0.30 m/s`、确定性 actor、100 episodes | 严格四轮成功 0/100，姿态跌倒 5/100，平均越障时间无值；未达到 90% 阈值，评估按设计返回 1 | 当前 checkpoint 尚无可靠的 40 cm 越障能力；该结果不区分速度不足、接近台阶后的动作失败或四轮接触条件未满足 |
 | 2026-08-16 | `model_99` 高度×速度矩阵，每格 32 episode | 确定性 actor，共 640 episode；正式四轮几何成功集中在 15～20 cm，25/30/40 cm 全部为 0 | `0.15 m/s` 明显偏慢，`0.45～0.60 m/s` 较好；速度不能解释 25 cm 以上完全失败 |
-| 2026-08-16 | `model_99` 真实成功轨迹侧视骨架 | 15 cm、`vx=0.45 m/s`，env 69 从 `t=0.00 s` 记录到 `t=3.34 s`；25 FPS、85 个真实采样帧，GIF 含结尾停留共 4.40 s；成功帧四轮接触均为 true；JSON、PNG 和 GIF 已保存到 `artifacts/` | 可视化来自 checkpoint 重放的 Isaac body 坐标，不是手工摆姿、插值或生成式示意图；生成流程见 `s10_training.md` |
+| 2026-08-16 | `model_99` 真实成功轨迹侧视骨架 | 15 cm、`vx=0.45 m/s`，env 69 从 `t=0.00 s` 记录到 `t=3.34 s`；25 FPS、85 个真实采样帧，GIF 含结尾停留共 4.40 s；成功帧四轮接触均为 true；JSON、PNG 和 GIF 已归档到 `archive/preliminary_20260820/artifacts/` | 可视化来自 checkpoint 重放的 Isaac body 坐标，不是手工摆姿、插值或生成式示意图；生成流程见 `s10_training.md` |
 | 2026-08-17 | 官方 ONNX fresh warm-start，最终几何条件，4096 env 长训 | 原计划 2000 iterations；在 iter 1332 主动停止，约 131M steps、1 h 23 min，无 OOM/NaN；mean level 在 iter 151 达最高 0.1753，之后长期回落到接近 0；停止前最近 100 iter eligible success 平均 0.98% | 进程稳定但训练目标塌缩；mean reward 升高主要来自速度跟踪和长 episode，不能代表越障改善 |
 | 2026-08-17 | 同一长训 `model_100` 与 `model_1300` 高度×速度矩阵 | `model_100` 在 15 cm 四档为 `12.5/18.8/37.5/21.9%`，20 cm 仅 0.60 m/s 为 9.4%；`model_1300` 仅 15 cm、0.60 m/s 为 6.2%，其余全部为 0 | 早期 checkpoint 对 15 cm 有改善；继续 PPO 后策略退化为大多超时且不越障，应保留 `model_100`，不从 `model_1300` 续训 |
 | 2026-08-17 | 从 `model_100` 加 `eligible_step_success_bonus`，4096 env × 100 iterations | 退出码 0，9,830,400 steps，最终 `model_199`；15 cm、0.60 m/s 从 21.9% 升到 50.0%；20 cm、0.45/0.60 m/s 为 6.2/3.1%；25/30/40 cm 全 0 | 一次性 `+5` bonus 能增强高速 15 cm 越障，但没有产生 25 cm 以上的抬腿策略，也没有阻止训练末段 eligible success 回落 |
-| 2026-08-17 | `model_199` 比赛 MuJoCo 地图路径第 16 waypoint 重放 | 使用路径第 16 项（YAML `index:15`，`11.1225,33.0075,0.1`）并跟随下一 waypoint；0.60 m/s；机器人最多前进 1.24 m，base z 最高 0.737 m 后后翻，未越过约 37.5 cm 高差 | Isaac 15–20 cm 的改善没有迁移成比赛地图该处的可靠成功；真实 qpos 与 GIF 已保存到 `artifacts/` |
+| 2026-08-17 | `model_199` 比赛 MuJoCo 地图路径第 16 waypoint 重放 | 使用路径第 16 项（YAML `index:15`，`11.1225,33.0075,0.1`）并跟随下一 waypoint；0.60 m/s；机器人最多前进 1.24 m，base z 最高 0.737 m 后后翻，未越过约 37.5 cm 高差 | Isaac 15–20 cm 的改善没有迁移成比赛地图该处的可靠成功；真实 qpos 与 GIF 已归档到 `archive/preliminary_20260820/artifacts/` |
 
 旧的 0.63% 是结束帧口径，不能当作真实越障率。四轮同时接触条件也已由矩阵证明过严；当前训练成功条件最终确定为四轮轮心几何上台且机身直立。
 

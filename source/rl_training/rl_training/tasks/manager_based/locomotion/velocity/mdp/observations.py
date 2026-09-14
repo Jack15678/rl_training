@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from isaaclab.assets import Articulation
 from isaaclab.managers import SceneEntityCfg
-from isaaclab.sensors import RayCaster
+from isaaclab.sensors import ContactSensor, RayCaster
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedEnv, ManagerBasedRLEnv
@@ -51,6 +51,35 @@ def s10_height_scan(
     sensor: RayCaster = env.scene.sensors[sensor_cfg.name]
     asset: Articulation = env.scene[asset_cfg.name]
     return sensor.data.ray_hits_w[..., 2] - asset.data.root_pos_w[:, 2].unsqueeze(1)
+
+
+def s10_wheel_contact_state(
+    env: ManagerBasedEnv,
+    sensor_cfg: SceneEntityCfg = SceneEntityCfg("contact_forces"),
+) -> torch.Tensor:
+    """Binary wheel contact state in the body order resolved by ``sensor_cfg``."""
+    sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    return (sensor.data.current_contact_time[:, sensor_cfg.body_ids] > 0.0).float()
+
+
+def s10_wheel_contact_force(
+    env: ManagerBasedEnv,
+    sensor_cfg: SceneEntityCfg = SceneEntityCfg("contact_forces"),
+) -> torch.Tensor:
+    """Wheel net contact-force magnitude in the body order resolved by ``sensor_cfg``."""
+    sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    return torch.linalg.vector_norm(sensor.data.net_forces_w[:, sensor_cfg.body_ids], dim=-1)
+
+
+def s10_material_friction(env: ManagerBasedEnv) -> torch.Tensor:
+    """Return per-environment static and dynamic friction recorded by the S10 reset event."""
+    if not hasattr(env, "s10_material_properties"):
+        # Isaac probes term shapes before constructing the reset EventManager.  A NaN sentinel
+        # supplies only the shape; any missing runtime value below still fails explicitly.
+        if hasattr(env, "scene") and getattr(env, "observation_manager", None) is None:
+            return torch.full((env.scene.num_envs, 2), torch.nan, device=env.device)
+        raise RuntimeError("s10_material_properties is required by the privileged teacher observation.")
+    return env.s10_material_properties
 
 
 def phase(env: ManagerBasedRLEnv, cycle_time: float) -> torch.Tensor:

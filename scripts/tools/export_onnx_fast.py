@@ -23,7 +23,7 @@ Examples:
     python scripts/tools/export_onnx_fast.py \
         --checkpoint_path logs/rsl_rl/deeprobotics_s10_step/<run>/model_5000.pt \
         --robot s10 \
-        --output_path exported/s10_policy.onnx
+        --output_path exported/finals/s10_step/policy.onnx
 """
 
 import argparse
@@ -233,17 +233,17 @@ def main() -> None:
         sd = ckpt["model_state_dict"]
 
     obs_dim    = sd["actor.0.weight"].shape[1]
-    std_key    = "log_std" if "log_std" in sd else "std"
-    action_dim = sd[std_key].shape[0]
+    actor = _build_actor(sd)
+    action_dim = actor[-1].out_features  # Actor-only BC checkpoints have no exploration distribution.
     print(f"[INFO] obs_dim={obs_dim}  action_dim={action_dim}")
     if args.robot == "s10" and (obs_dim not in (57, 174) or action_dim != 16):
         raise ValueError(f"S10 checkpoint must be 57/174 -> 16, got {obs_dim} -> {action_dim}.")
 
     # --- build & load actor ---
-    actor = _build_actor(sd)
     actor.eval()
 
     # --- export to ONNX ---
+    os.makedirs(os.path.dirname(args.output_path) or ".", exist_ok=True)
     dummy_obs = torch.zeros(1, obs_dim)
     torch.onnx.export(
         actor,

@@ -41,6 +41,17 @@ class UniformThresholdVelocityCommand(mdp.UniformVelocityCommand):
             raise ValueError(f"Special command sampling ratios must be non-negative and sum to <= 1, got {ratios}.")
         if not 0.0 <= cfg.positive_lin_x_range[0] <= cfg.positive_lin_x_range[1]:
             raise ValueError(f"positive_lin_x_range must be ordered and non-negative, got {cfg.positive_lin_x_range}.")
+        if cfg.obstacle_terrain_type_range is not None:
+            start, stop = cfg.obstacle_terrain_type_range
+            if not 0 <= start < stop:
+                raise ValueError(
+                    f"obstacle_terrain_type_range must be a non-empty half-open range, got {cfg.obstacle_terrain_type_range}."
+                )
+            if not 0.0 <= cfg.obstacle_lin_vel_x_range[0] <= cfg.obstacle_lin_vel_x_range[1]:
+                raise ValueError(
+                    f"obstacle_lin_vel_x_range must be ordered and non-negative, got {cfg.obstacle_lin_vel_x_range}."
+                )
+        self._terrain = env.scene.terrain
         super().__init__(cfg, env)
         # Additional metrics for TensorBoard.
         self.metrics["base_z"] = torch.zeros(self.num_envs, device=self.device)
@@ -204,6 +215,48 @@ class UniformThresholdVelocityCommand(mdp.UniformVelocityCommand):
             self.is_standing_env[ids_positive_x] = False
             self.is_heading_env[ids_positive_x] = False
 
+        # Stage 2 obstacle fields always receive the same forward-only command
+        # distribution; terrain type is used only inside the command generator
+        # and is never exposed to the actor.
+        if self.cfg.obstacle_terrain_type_range is not None:
+            start, stop = self.cfg.obstacle_terrain_type_range
+            terrain_types = self._terrain.terrain_types[env_ids]
+            obstacle_ids = env_ids[(terrain_types >= start) & (terrain_types < stop)]
+            if len(obstacle_ids) > 0:
+                r_x = torch.empty(len(obstacle_ids), device=self.device)
+                self.vel_command_b[obstacle_ids, 0] = r_x.uniform_(*self.cfg.obstacle_lin_vel_x_range)
+                self.vel_command_b[obstacle_ids, 1:] = 0.0
+                self.is_standing_env[obstacle_ids] = False
+                self.is_heading_env[obstacle_ids] = False
+
+
+class S10CenterlineVelocityCommand(UniformThresholdVelocityCommand):
+    """Generate conservative vy/wz corrections from simulator centerline truth."""
+
+    def __init__(self, cfg: mdp.UniformThresholdVelocityCommandCfg, env: ManagerBasedEnv):
+        super().__init__(cfg, env)
+        self._centerline_env = env
+
+    def _update_command(self):
+        super()._update_command()
+        robot = self._centerline_env.scene[self.cfg.asset_name]
+        lateral_error = robot.data.root_pos_w[:, 1] - self._centerline_env.scene.env_origins[:, 1]
+        quat = robot.data.root_quat_w
+        heading_error = torch.atan2(
+            2.0 * (quat[:, 0] * quat[:, 3] + quat[:, 1] * quat[:, 2]),
+            1.0 - 2.0 * (quat[:, 2].square() + quat[:, 3].square()),
+        )
+        self.vel_command_b[:, 1] = torch.clamp(
+            -self.cfg.centerline_k_y * lateral_error,
+            -self.cfg.centerline_vy_clip,
+            self.cfg.centerline_vy_clip,
+        )
+        self.vel_command_b[:, 2] = torch.clamp(
+            -self.cfg.centerline_k_heading * heading_error - self.cfg.centerline_k_cross * lateral_error,
+            -self.cfg.centerline_wz_clip,
+            self.cfg.centerline_wz_clip,
+        )
+
 
 @configclass
 class UniformThresholdVelocityCommandCfg(mdp.UniformVelocityCommandCfg):
@@ -244,6 +297,12 @@ class UniformThresholdVelocityCommandCfg(mdp.UniformVelocityCommandCfg):
 
     positive_lin_x_range: tuple[float, float] = (0.15, 0.6)
     """Velocity range used by positive-x samples."""
+
+    obstacle_terrain_type_range: tuple[int, int] | None = None
+    """Optional half-open terrain-column range forced to forward-only commands."""
+
+    obstacle_lin_vel_x_range: tuple[float, float] = (0.25, 0.45)
+    """Forward velocity range used on obstacle terrain columns."""
 
 
 class DiscreteCommandController(CommandTerm):

@@ -105,7 +105,7 @@ docker compose run --rm rl \
   --headless \
   --checkpoint=/workspace/rl_training/logs/rsl_rl/deeprobotics_s10_step/<run>/model_<iteration>.pt \
   --eval_s10_matrix=32 \
-  --s10_snapshot=/workspace/rl_training/artifacts/s10_success_trajectory.json
+  --s10_snapshot=/workspace/rl_training/artifacts/finals/s10_step/s10_success_trajectory.json
 ```
 
 将轨迹 JSON 画成 1280×720 循环 GIF；默认在真实成功帧停留 1 秒：
@@ -114,8 +114,8 @@ docker compose run --rm rl \
 docker compose run --rm \
   --entrypoint /workspace/isaaclab/_isaac_sim/python.sh \
   rl scripts/tools/render_s10_skeleton_gif.py \
-  artifacts/s10_success_trajectory.json \
-  artifacts/s10_success_climb.gif
+  artifacts/finals/s10_step/s10_success_trajectory.json \
+  artifacts/finals/s10_step/s10_success_climb.gif
 ```
 
 若只要成功瞬间的 PNG，轨迹 JSON 顶层仍保留最终 `body_positions_xyz`，可运行：
@@ -124,15 +124,15 @@ docker compose run --rm \
 docker compose run --rm \
   --entrypoint /workspace/isaaclab/_isaac_sim/python.sh \
   rl scripts/tools/render_s10_skeleton.py \
-  artifacts/s10_success_trajectory.json \
-  artifacts/s10_success_skeleton.png
+  artifacts/finals/s10_step/s10_success_trajectory.json \
+  artifacts/finals/s10_step/s10_success_skeleton.png
 ```
 
 从当前云服务器拉回本地仓库：
 
 ```powershell
-scp paratera-isaac-cloud:/home/ubuntu/rl_training/artifacts/s10_success_trajectory.json artifacts/
-scp paratera-isaac-cloud:/home/ubuntu/rl_training/artifacts/s10_success_climb.gif artifacts/
+scp paratera-isaac-cloud:/home/ubuntu/rl_training/artifacts/finals/s10_step/s10_success_trajectory.json artifacts/finals/s10_step/
+scp paratera-isaac-cloud:/home/ubuntu/rl_training/artifacts/finals/s10_step/s10_success_climb.gif artifacts/finals/s10_step/
 ```
 
 JSON 中的坐标均为 Isaac `body_pos_w - env_origin`，包含 `base_link` 和四条腿各自的 `hipx/hipy/knee/wheel`。GIF 的蓝色实线是近侧腿、灰色虚线是远侧腿，浅蓝线是前后轮心的历史轨迹。
@@ -143,7 +143,7 @@ JSON 中的坐标均为 Isaac `body_pos_w - env_origin`，包含 `base_link` 和
 python scripts/tools/export_onnx_fast.py \
   --checkpoint_path <checkpoint.pt> \
   --robot s10 \
-  --output_path exported/s10_policy.onnx
+  --output_path exported/finals/s10_step/policy.onnx
 ```
 
 训练地形是 Isaac Lab box terrain 生成的单个中央高台，不复制比赛地图。比赛 MuJoCo 场景用于部署验收；路径 waypoint 参数按 1 开始计数，所以“路径第 16 个”对应 `course.yaml` 的 YAML `index:15`。

@@ -47,6 +47,84 @@ def terrain_levels_vel(
     return mean_level
 
 
+def _s10_mixed_terrain_category_ids(
+    terrain_types: torch.Tensor, terrain_type_column_counts: Sequence[int]
+) -> torch.Tensor:
+    """Map Isaac Lab terrain columns to contiguous S10 terrain categories."""
+    boundaries = torch.tensor(terrain_type_column_counts, device=terrain_types.device).cumsum(0)
+    return torch.bucketize(terrain_types.contiguous(), boundaries[:-1], right=True)
+
+
+def s10_mixed_terrain_levels(
+    env: ManagerBasedRLEnv,
+    env_ids: Sequence[int],
+    terrain_type_names: Sequence[str],
+    terrain_type_column_counts: Sequence[int],
+    success_threshold: float = 0.8,
+    failure_threshold: float = 0.2,
+    min_command_speed: float = 0.1,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> dict[str, torch.Tensor]:
+    """Raise or lower each mixed-terrain category from its own episode success rate."""
+    if len(terrain_type_names) != len(terrain_type_column_counts):
+        raise ValueError("Terrain type names and column counts must have the same length.")
+    if not 0.0 <= failure_threshold < success_threshold <= 1.0:
+        raise ValueError("Terrain curriculum thresholds must satisfy 0 <= failure < success <= 1.")
+
+    asset: Articulation = env.scene[asset_cfg.name]
+    terrain: TerrainImporter = env.scene.terrain
+    ids = torch.as_tensor(env_ids, device=terrain.terrain_levels.device)
+    categories = _s10_mixed_terrain_category_ids(terrain.terrain_types[ids], terrain_type_column_counts)
+    command = env.command_manager.get_command("base_velocity")[ids]
+    eligible = (env.episode_length_buf[ids] > 0) & (torch.linalg.vector_norm(command[:, :2], dim=1) >= min_command_speed)
+    distance = torch.linalg.vector_norm(
+        asset.data.root_pos_w[ids, :2] - env.scene.env_origins[ids, :2], dim=1
+    )
+    success = eligible & (distance > terrain.cfg.terrain_generator.size[0] / 2)
+    move_up = torch.zeros_like(eligible)
+    move_down = torch.zeros_like(eligible)
+    result = {}
+
+    for category, name in enumerate(terrain_type_names):
+        mask = eligible & (categories == category)
+        count = mask.sum()
+        success_rate = (success & mask).sum() / count.clamp_min(1)
+        move_up |= mask & (success_rate > success_threshold) & (
+            terrain.terrain_levels[ids] < terrain.max_terrain_level - 1
+        )
+        move_down |= mask & (success_rate < failure_threshold)
+        result[f"{name}_success_rate"] = success_rate
+
+    terrain.update_env_origins(ids, move_up, move_down)
+    all_categories = _s10_mixed_terrain_category_ids(terrain.terrain_types, terrain_type_column_counts)
+    for category, name in enumerate(terrain_type_names):
+        mask = all_categories == category
+        result[f"{name}_mean_level"] = (terrain.terrain_levels.float() * mask).sum() / mask.sum().clamp_min(1)
+
+    eligible_count = eligible.sum().clamp_min(1)
+    result.update(
+        mean_level=terrain.terrain_levels.float().mean(),
+        eligible_fraction=eligible.float().mean(),
+        success_rate=success.sum() / eligible_count,
+        move_up_rate=move_up.sum() / eligible_count,
+        move_down_rate=move_down.sum() / eligible_count,
+    )
+    if hasattr(env, "s10_material_properties"):
+        result["static_friction_mean"] = env.s10_material_properties[:, 0].mean()
+        result["dynamic_friction_mean"] = env.s10_material_properties[:, 1].mean()
+    if hasattr(asset, "root_physx_view"):
+        result["body_mass_mean"] = asset.root_physx_view.get_masses().mean().to(terrain.terrain_levels.device)
+        result["com_offset_abs_mean"] = (
+            asset.root_physx_view.get_coms()[..., :3].abs().mean().to(terrain.terrain_levels.device)
+        )
+    if hasattr(asset, "actuators") and "leg" in asset.actuators:
+        leg = asset.actuators["leg"]
+        result["leg_stiffness_mean"] = leg.stiffness.mean()
+        result["leg_damping_mean"] = leg.damping.mean()
+        result["action_delay_mean"] = leg.positions_delay_buffer.time_lags.float().mean()
+    return result
+
+
 def s10_step_success(
     env: ManagerBasedRLEnv,
     env_ids: Sequence[int] | None = None,
@@ -139,7 +217,7 @@ def s10_step_terrain_levels(
 def s10_stairs_success(
     env: ManagerBasedRLEnv,
     env_ids: Sequence[int] | None = None,
-    top_x: float = 1.8,
+    top_x: float | torch.Tensor = 1.8,
     max_lateral_speed: float | None = None,
     max_vertical_speed: float | None = None,
     max_tilt_rate: float | None = None,
@@ -151,7 +229,12 @@ def s10_stairs_success(
     ids = slice(None) if env_ids is None else env_ids
     wheel_ids = asset.find_bodies(wheel_body_pattern)[0]
     wheel_pos = asset.data.body_pos_w[ids][:, wheel_ids] - env.scene.env_origins[ids, None, :]
-    on_top = (wheel_pos[:, :, 0] > top_x).all(dim=1)
+    target_x = torch.as_tensor(top_x, device=wheel_pos.device, dtype=wheel_pos.dtype)
+    if target_x.ndim:
+        if env_ids is not None:
+            target_x = target_x[env_ids]
+        target_x = target_x[:, None]
+    on_top = (wheel_pos[:, :, 0] > target_x).all(dim=1)
     upright = asset.data.projected_gravity_b[ids, 2] < -0.5
     success = on_top & upright
     if max_lateral_speed is not None:

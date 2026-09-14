@@ -17,6 +17,45 @@ if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedEnv
 
 
+def set_s10_terrain_friction(
+    env: ManagerBasedEnv,
+    env_ids: torch.Tensor | None,
+    asset_cfg: SceneEntityCfg,
+    slippery_type_range: tuple[int, int],
+    normal_static_range: tuple[float, float],
+    normal_dynamic_range: tuple[float, float],
+    slippery_static_range: tuple[float, float],
+    slippery_dynamic_range: tuple[float, float],
+):
+    """Set per-environment S10 friction, with dedicated low-friction terrain columns."""
+    asset: RigidObject | Articulation = env.scene[asset_cfg.name]
+    if env_ids is None:
+        env_ids = torch.arange(env.scene.num_envs, device="cpu")
+    else:
+        env_ids = env_ids.cpu()
+
+    terrain_types = env.scene.terrain.terrain_types[env_ids.to(env.scene.terrain.terrain_types.device)].cpu()
+    slippery = (terrain_types >= slippery_type_range[0]) & (terrain_types < slippery_type_range[1])
+
+    def sample(ranges: tuple[float, float]) -> torch.Tensor:
+        return torch.empty(len(env_ids), device="cpu").uniform_(*ranges)
+
+    dynamic = torch.where(slippery, sample(slippery_dynamic_range), sample(normal_dynamic_range))
+    static = torch.where(slippery, sample(slippery_static_range), sample(normal_static_range))
+    static = torch.maximum(static, dynamic)
+
+    materials = asset.root_physx_view.get_material_properties()
+    materials[env_ids, :, 0] = static[:, None]
+    materials[env_ids, :, 1] = dynamic[:, None]
+    materials[env_ids, :, 2] = 0.0
+    asset.root_physx_view.set_material_properties(materials, env_ids)
+
+    if not hasattr(env, "s10_material_properties"):
+        env.s10_material_properties = torch.ones((env.scene.num_envs, 2), device=env.device)
+    env.s10_material_properties[env_ids.to(env.device), 0] = static.to(env.device)
+    env.s10_material_properties[env_ids.to(env.device), 1] = dynamic.to(env.device)
+
+
 def randomize_rigid_body_inertia(
     env: ManagerBasedEnv,
     env_ids: torch.Tensor | None,

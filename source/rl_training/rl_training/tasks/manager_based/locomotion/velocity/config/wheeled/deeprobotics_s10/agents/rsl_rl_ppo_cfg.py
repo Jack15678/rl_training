@@ -44,3 +44,53 @@ class DeeproboticsS10StairsStable57DPPORunnerCfg(DeeproboticsS10Stairs57DPPORunn
         self.experiment_name = "deeprobotics_s10_stairs_stable_57d"
         self.max_iterations = 500
         self.algorithm.learning_rate = 3.0e-5
+
+
+@configclass
+class DeeproboticsS10CollisionAblationPPORunnerCfg(DeeproboticsS10StairsStable57DPPORunnerCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.experiment_name = "deeprobotics_s10_collision_ablation"
+        self.max_iterations = 400
+        self.save_interval = 100
+        self.seed = 42
+
+
+@configclass
+class DeeproboticsS10StairsStraightStable57DPPORunnerCfg(DeeproboticsS10StairsStable57DPPORunnerCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        # Keep the original experiment root so --resume can resolve model_499.pt.
+        self.max_iterations = 400
+        self.algorithm.learning_rate = 1.0e-5
+
+
+@configclass
+class DeeproboticsS10StairsDownStable57DPPORunnerCfg(DeeproboticsS10StairsStable57DPPORunnerCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.experiment_name = "deeprobotics_s10_stairs_down_stable_57d"
+
+
+@configclass
+class DeeproboticsS10General57DPPORunnerCfg(DeeproboticsS10Stairs57DPPORunnerCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.experiment_name = "deeprobotics_s10_general_57d"
+        self.max_iterations = 1500
+
+
+@configclass
+class DeeproboticsS10GeneralPerceptivePPORunnerCfg(DeeproboticsS10General57DPPORunnerCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.experiment_name = "deeprobotics_s10_general_perceptive"
+
+
+@configclass
+class DeeproboticsS10GeneralSpeedTurn57DPPORunnerCfg(DeeproboticsS10General57DPPORunnerCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        # Keep the original experiment root so --resume can resolve model_1400.pt.
+        self.max_iterations = 800
+        self.algorithm.learning_rate = 3.0e-5

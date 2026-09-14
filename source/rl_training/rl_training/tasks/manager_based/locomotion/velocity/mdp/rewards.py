@@ -17,6 +17,8 @@ from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import ContactSensor, RayCaster
 from isaaclab.utils.math import quat_apply_inverse, yaw_quat
+from .s10_turn_stop_rewards import stop_requested
+
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -96,6 +98,92 @@ def s10_stairs_stall(
     local_x = asset.data.root_pos_w[:, 0] - env.scene.env_origins[:, 0]
     on_stairs = (local_x > start_x) & (local_x < top_x)
     return (on_stairs & (asset.data.root_lin_vel_w[:, 0] < min_speed)).float()
+
+
+def _s10_stairs_corridor_state(
+    wheel_y: torch.Tensor,
+    base_y: torch.Tensor,
+    corridor_width: torch.Tensor,
+    wheel_half_width: float,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return wheel overflow, same-side double overflow, and base overflow."""
+    wheel_limit = corridor_width[:, None] * 0.5 - wheel_half_width
+    overflow = torch.clamp(torch.abs(wheel_y) - wheel_limit, min=0.0)
+    same_side = ((wheel_y > wheel_limit).sum(dim=1) >= 2) | ((wheel_y < -wheel_limit).sum(dim=1) >= 2)
+    base_over = torch.abs(base_y) > corridor_width * 0.5
+    return overflow, same_side, base_over
+
+
+def _s10_stairs_corridor_width(
+    env: ManagerBasedRLEnv,
+    corridor_widths: tuple[float, ...],
+    start_width: float | None = None,
+    curriculum_steps: int = 0,
+) -> torch.Tensor:
+    if not corridor_widths or min(corridor_widths) <= 0.0:
+        raise ValueError(f"corridor_widths must contain positive values, got {corridor_widths}")
+    cache_name = "_s10_stairs_corridor_width"
+    cached = getattr(env, cache_name, None)
+    if cached is None or cached.shape[0] != env.num_envs:
+        pattern = torch.tensor(corridor_widths, device=env.device)
+        cached = pattern[torch.arange(env.num_envs, device=env.device) % len(pattern)]
+        setattr(env, cache_name, cached)
+    if start_width is None or curriculum_steps <= 0:
+        return cached
+    progress = min(float(env.common_step_counter) / curriculum_steps, 1.0)
+    return start_width + progress * (cached - start_width)
+
+
+def s10_stairs_lateral_overflow(
+    env: ManagerBasedRLEnv,
+    corridor_widths: tuple[float, ...],
+    start_width: float | None = None,
+    curriculum_steps: int = 0,
+    max_overflow: float = 0.20,
+    wheel_half_width: float = 0.0185,
+    wheel_body_pattern: str = ".*_wheel",
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Penalize wheel overhang without terminating a recoverable single-wheel excursion."""
+    asset: Articulation = env.scene[asset_cfg.name]
+    wheel_ids = asset.find_bodies(wheel_body_pattern)[0]
+    wheel_y = asset.data.body_pos_w[:, wheel_ids, 1] - env.scene.env_origins[:, None, 1]
+    base_y = asset.data.root_pos_w[:, 1] - env.scene.env_origins[:, 1]
+    width = _s10_stairs_corridor_width(env, corridor_widths, start_width, curriculum_steps)
+    overflow, _, _ = _s10_stairs_corridor_state(wheel_y, base_y, width, wheel_half_width)
+    return torch.sum(torch.square(torch.clamp(overflow, max=max_overflow)), dim=1)
+
+
+def s10_stairs_edge_failure(
+    env: ManagerBasedRLEnv,
+    corridor_widths: tuple[float, ...],
+    start_width: float | None = None,
+    curriculum_steps: int = 0,
+    termination_start_step: int = 0,
+    grace_period_s: float = 0.20,
+    wheel_half_width: float = 0.0185,
+    wheel_body_pattern: str = ".*_wheel",
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Terminate on base escape or persistent same-side two-wheel overhang."""
+    asset: Articulation = env.scene[asset_cfg.name]
+    wheel_ids = asset.find_bodies(wheel_body_pattern)[0]
+    wheel_y = asset.data.body_pos_w[:, wheel_ids, 1] - env.scene.env_origins[:, None, 1]
+    base_y = asset.data.root_pos_w[:, 1] - env.scene.env_origins[:, 1]
+    width = _s10_stairs_corridor_width(env, corridor_widths, start_width, curriculum_steps)
+    _, same_side, base_over = _s10_stairs_corridor_state(wheel_y, base_y, width, wheel_half_width)
+
+    cache_name = "_s10_stairs_edge_failure_steps"
+    steps = getattr(env, cache_name, None)
+    if steps is None:
+        steps = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
+    steps = torch.where(same_side, steps + 1, torch.zeros_like(steps))
+    steps = torch.where(env.episode_length_buf <= 1, torch.zeros_like(steps), steps)
+    setattr(env, cache_name, steps)
+    grace_steps = max(1, math.ceil(grace_period_s / env.step_dt))
+    if env.common_step_counter < termination_start_step:
+        return torch.zeros_like(base_over)
+    return base_over | (steps >= grace_steps)
 
 
 def joint_torques_l2(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
@@ -230,6 +318,8 @@ def joint_pos_penalty(
     stand_still_scale: float,
     velocity_threshold: float,
     command_threshold: float,
+    stop_linear_threshold: float | None = None,
+    stop_yaw_threshold: float | None = None,
 ) -> torch.Tensor:
     """Penalize joint position error from default on the articulation."""
     # extract the used quantities (to enable type-hinting)
@@ -244,6 +334,11 @@ def joint_pos_penalty(
         running_reward,
         stand_still_scale * running_reward,
     )
+    if stop_linear_threshold is not None:
+        if stop_yaw_threshold is None:
+            raise ValueError("Both physical-unit stop thresholds are required")
+        reward *= ~stop_requested(env.command_manager.get_command(command_name),
+                                  stop_linear_threshold, stop_yaw_threshold)
     # reward *= torch.clamp(-env.scene["robot"].data.projected_gravity_b[:, 2], 0, 0.7) / 0.7
     return reward
 
@@ -262,6 +357,8 @@ def joint_pos_penalty_except_turn_side_cmd(
     sensor_cfg: SceneEntityCfg | None = None,
     terrain_height_threshold: float = 0.05,
     high_terrain_penalty_scale: float = 0.5,
+    stop_linear_threshold: float | None = None,
+    stop_yaw_threshold: float | None = None,
 ) -> torch.Tensor:
     """Joint position penalty disabled for two command patterns.
 
@@ -279,6 +376,8 @@ def joint_pos_penalty_except_turn_side_cmd(
         stand_still_scale=stand_still_scale,
         velocity_threshold=velocity_threshold,
         command_threshold=command_threshold,
+        stop_linear_threshold=stop_linear_threshold,
+        stop_yaw_threshold=stop_yaw_threshold,
     )
 
     cmd = env.command_manager.get_command(command_name)
@@ -604,8 +703,6 @@ def feet_air_time_variance_penalty(env: ManagerBasedRLEnv, sensor_cfg: SceneEnti
     # print(last_contact_time, "last contact time")
     # reward *= torch.clamp(-env.scene["robot"].data.projected_gravity_b[:, 2], 0, 0.7) / 0.7
     return reward
-
-
 
 
 def feet_contact(
@@ -1060,9 +1157,6 @@ def upward(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("r
     asset: RigidObject = env.scene[asset_cfg.name]
     reward = torch.square(1 - asset.data.projected_gravity_b[:, 2])
     return reward
-
-
-
 
 
 def base_height_l2(

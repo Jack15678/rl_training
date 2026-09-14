@@ -3,6 +3,7 @@ from pathlib import Path
 
 import torch
 import torch.nn as nn
+from onnx.reference import ReferenceEvaluator
 
 from onnx_actor_warmstart import (
     load_onnx_gemm_parameters,
@@ -27,6 +28,13 @@ def build_mlp(input_dim: int) -> nn.Sequential:
 
 
 class TestOnnxActorWarmstart(unittest.TestCase):
+    def test_real_policy_matches_onnx_reference(self):
+        actor = build_mlp(57)
+        warmstart_actor_mlp(POLICY_PATH, actor)
+        observation = torch.zeros(1, 57)
+        onnx_actions = ReferenceEvaluator(str(POLICY_PATH)).run(None, {"obs": observation.numpy()})[0]
+        torch.testing.assert_close(actor(observation), torch.from_numpy(onnx_actions), atol=1.0e-5, rtol=1.0e-5)
+
     def test_real_policy_is_identical_without_expansion(self):
         parameters = load_onnx_gemm_parameters(POLICY_PATH)
         expected_actor = build_mlp(57)
