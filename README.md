@@ -1,5 +1,9 @@
 # rl_training
 
+当前 S10 工作从官方 model0 独立开展 **平地、楼梯、鹅卵石、高台阶** 四个方向；楼梯和高台阶使用专家参考轨迹。最新 [进度](docs/finals/development_progress.md)、[四份方案与文档索引](docs/README.md) 和 [官方模型说明](pretrained/s10/README.md) 是本轮入口。
+
+此前 HLC／LLC、privileged teacher 及相关诊断已 [整理归档](docs/archive/finals_hlc_llc_20260906/README.md)。历史 checkpoint、专用脚本和训练指令不作为当前训练起点；已经整理的初赛归档保持原状。
+
 [![IsaacSim](https://img.shields.io/badge/IsaacSim-5.1.0-silver.svg)](https://docs.omniverse.nvidia.com/isaacsim/latest/overview.html)
 [![Isaac Lab](https://img.shields.io/badge/IsaacLab-2.3.2-silver)](https://isaac-sim.github.io/IsaacLab)
 [![RSL-RL](https://img.shields.io/badge/RSL--RL-5.0.1-silver)](https://github.com/leggedrobotics/rsl_rl)
@@ -47,6 +51,73 @@ Everyone is welcome to contribute to this repo. If you discover a bug or optimiz
   ```bash
   python scripts/tools/list_envs.py
   ```
+
+### Docker on a Linux GPU server
+
+S10 决赛阶段默认在本机训练，需求状态与执行顺序见[决赛开发进度](docs/finals/development_progress.md)，开发中新获得的信息见[决赛开发经验](docs/finals/development_experience.md)。以下云服务器内容仅保留为备用基础设施说明。
+
+The Docker image is based on the official `nvcr.io/nvidia/isaac-lab:2.3.2`
+image, pins RSL-RL 5.0.1, and uses the Tsinghua PyPI mirror during the build.
+It includes this repository and its robot assets. The server needs an
+NVIDIA driver, Docker Engine, Docker Compose, and the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+Docker Desktop and WSL are not used on the server.
+
+The current maintainer server is reached through the local SSH alias
+`paratera-rl-new`. Its address and credentials stay in `~/.ssh/config`
+and are not stored in this repository:
+
+```bash
+ssh paratera-rl-new
+cd /data/rl_training
+tail -f /data/provision/build.log
+```
+
+The old `bowen` account and shared checkpoint directories have not been created
+on the new server. Their former file-transfer and validation workflow is documented in
+[archived GPU server collaboration](docs/archive/preliminary_20260820/server_collaboration.md).
+
+The retired container-cloud instance is no longer used. All server commands
+below are run from `/data/rl_training` on the GPU cloud server.
+
+Verify that Docker can access the GPU, then build the image:
+
+```bash
+nvidia-smi
+docker compose build
+```
+
+Run the environment check and the smallest training smoke test:
+
+```bash
+docker compose run --rm rl scripts/tools/list_envs.py
+docker compose run --rm rl \
+  scripts/reinforcement_learning/rsl_rl/train.py \
+  --task=Rough-Deeprobotics-Lite3-v0 \
+  --headless --num_envs=1 --max_iterations=2
+```
+
+Start a long training run in the background. Omit `--num_envs` to use the
+task default, or set it according to the server GPU memory:
+
+```bash
+docker compose run -d --name lite3-train rl \
+  scripts/reinforcement_learning/rsl_rl/train.py \
+  --task=Rough-Deeprobotics-Lite3-v0 --headless
+
+docker logs -f lite3-train
+```
+
+The repository is mounted at `/workspace/rl_training`, so checkpoints and
+TensorBoard data remain in the host `logs/` directory. To resume after the
+container stops:
+
+```bash
+docker compose run -d --name lite3-resume rl \
+  scripts/reinforcement_learning/rsl_rl/train.py \
+  --task=Rough-Deeprobotics-Lite3-v0 --headless \
+  --resume --load_run=<run_folder_name> --checkpoint=<model.pt>
+```
 
 <details>
 
@@ -146,7 +217,22 @@ To view tensorboard, run:
 tensorboard --logdir=logs
 ```
 
+## Generated Data Layout
+
+- `logs/`: active training runs, including checkpoints, parameters, TensorBoard data, and Git diffs.
+- `outputs/`: Hydra launch output; generated and disposable.
+- `artifacts/finals/<experiment>/`: final-stage metrics and finished media. Keep raw render frames in `tmp/`.
+- `exported/finals/<experiment>/`: generated ONNX/JIT candidates.
+- `pretrained/`: immutable input policies and baselines.
+- `releases/finals/<candidate>/`: submitted policies plus a manifest with the source checkpoint, Git commit, evaluation result, interface dimensions, and SHA-256.
+- `archive/preliminary_20260820/`: local, ignored snapshot of preliminary-stage artifacts, exports, and scratch files.
+- `archive/finals_hlc_llc_20260906/`: local, ignored archive of the previous LLC/teacher experiments, their raw results and source snapshots; see the [archive index](docs/archive/finals_hlc_llc_20260906/README.md).
+
 ## Export Policy to ONNX (without Isaac Sim)
+
+For the S10 stair policies, read the exact 57D observation, joint order,
+action scaling, default pose, clipping, and `last_action` contract in
+[archived S10 57D deployment contract](docs/archive/preliminary_20260820/s10_57d_deployment_contract.md).
 
 Export a trained checkpoint to ONNX directly from the `.pt` file — no Isaac Sim or environment setup required:
 

@@ -18,6 +18,12 @@ Examples:
         --checkpoint_path logs/rsl_rl/deeprobotics_m20_rough/2025-01-01_12-00-00/model_5000.pt \\
         --robot m20 \\
         --output_path exported/m20_policy.onnx
+
+    # S10
+    python scripts/tools/export_onnx_fast.py \
+        --checkpoint_path logs/rsl_rl/deeprobotics_s10_step/<run>/model_5000.pt \
+        --robot s10 \
+        --output_path exported/finals/s10_step/policy.onnx
 """
 
 import argparse
@@ -101,11 +107,29 @@ M20_CFG = {
     "default_joint_pos": _M20_DEFAULT_POS,
     "action_scale":      _M20_ACTION_SCALE,
 }
+
+_S10_DEFAULT_POS = [
+    0.0, -0.3, 0.6,
+    0.0, -0.3, 0.6,
+    0.0, 0.3, -0.6,
+    0.0, 0.3, -0.6,
+    0.0, 0.0, 0.0, 0.0,
+]
+S10_CFG = {
+    "joint_names":       _M20_JOINT_NAMES,
+    "link_names":        None,
+    "base_link":         "base_link",
+    "stiffness":         _M20_STIFFNESS,
+    "damping":           _M20_DAMPING,
+    "default_joint_pos": _S10_DEFAULT_POS,
+    "action_scale":      _M20_ACTION_SCALE,
+}
 # fmt: on
 
 ROBOT_CONFIGS = {
     "lite3": LITE3_CFG,
     "m20":   M20_CFG,
+    "s10":   S10_CFG,
 }
 
 
@@ -174,7 +198,7 @@ def main() -> None:
         "--robot",
         required=True,
         choices=list(ROBOT_CONFIGS.keys()),
-        help="Robot type: 'lite3' or 'm20'.",
+        help="Robot type: 'lite3', 'm20', or 's10'.",
     )
     parser.add_argument("--output_path", required=True, help="Output .onnx file path.")
     parser.add_argument(
@@ -209,15 +233,17 @@ def main() -> None:
         sd = ckpt["model_state_dict"]
 
     obs_dim    = sd["actor.0.weight"].shape[1]
-    std_key    = "log_std" if "log_std" in sd else "std"
-    action_dim = sd[std_key].shape[0]
+    actor = _build_actor(sd)
+    action_dim = actor[-1].out_features  # Actor-only BC checkpoints have no exploration distribution.
     print(f"[INFO] obs_dim={obs_dim}  action_dim={action_dim}")
+    if args.robot == "s10" and (obs_dim not in (57, 174) or action_dim != 16):
+        raise ValueError(f"S10 checkpoint must be 57/174 -> 16, got {obs_dim} -> {action_dim}.")
 
     # --- build & load actor ---
-    actor = _build_actor(sd)
     actor.eval()
 
     # --- export to ONNX ---
+    os.makedirs(os.path.dirname(args.output_path) or ".", exist_ok=True)
     dummy_obs = torch.zeros(1, obs_dim)
     torch.onnx.export(
         actor,

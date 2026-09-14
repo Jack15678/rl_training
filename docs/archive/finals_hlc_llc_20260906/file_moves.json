@@ -1,0 +1,332 @@
+[
+  {
+    "source": "logs/r002v_preflight",
+    "destination": "archive/finals_hlc_llc_20260906/logs/r002v_preflight",
+    "files": 2,
+    "bytes": 509656
+  },
+  {
+    "source": "logs/r002w_preflight",
+    "destination": "archive/finals_hlc_llc_20260906/logs/r002w_preflight",
+    "files": 3,
+    "bytes": 384600
+  },
+  {
+    "source": "logs/rsl_rl/deeprobotics_s10_general_perceptive",
+    "destination": "archive/finals_hlc_llc_20260906/logs/rsl_rl/deeprobotics_s10_general_perceptive",
+    "files": 115,
+    "bytes": 228827960
+  },
+  {
+    "source": "logs/rsl_rl/deeprobotics_s10_privileged_teacher",
+    "destination": "archive/finals_hlc_llc_20260906/logs/rsl_rl/deeprobotics_s10_privileged_teacher",
+    "files": 294,
+    "bytes": 404112446
+  },
+  {
+    "source": "logs/rsl_rl/deeprobotics_s10_step",
+    "destination": "archive/finals_hlc_llc_20260906/logs/rsl_rl/deeprobotics_s10_step",
+    "files": 16,
+    "bytes": 28991169
+  },
+  {
+    "source": "artifacts/finals/s10_general_perceptive",
+    "destination": "archive/finals_hlc_llc_20260906/artifacts/finals/s10_general_perceptive",
+    "files": 37,
+    "bytes": 31001047
+  },
+  {
+    "source": "artifacts/finals/s10_privileged_teacher",
+    "destination": "archive/finals_hlc_llc_20260906/artifacts/finals/s10_privileged_teacher",
+    "files": 331,
+    "bytes": 724665161
+  },
+  {
+    "source": "exported/finals/s10_general_perceptive",
+    "destination": "archive/finals_hlc_llc_20260906/exported/finals/s10_general_perceptive",
+    "files": 3,
+    "bytes": 3076248
+  },
+  {
+    "source": ".codex-tmp/r001_invalid_narrow_platform",
+    "destination": "archive/finals_hlc_llc_20260906/.codex-tmp/r001_invalid_narrow_platform",
+    "files": 2,
+    "bytes": 9843803
+  },
+  {
+    "source": ".codex-tmp/r001_pre_strict_helper",
+    "destination": "archive/finals_hlc_llc_20260906/.codex-tmp/r001_pre_strict_helper",
+    "files": 4,
+    "bytes": 20512830
+  },
+  {
+    "source": ".codex-tmp/r001_qa",
+    "destination": "archive/finals_hlc_llc_20260906/.codex-tmp/r001_qa",
+    "files": 1,
+    "bytes": 144363
+  },
+  {
+    "source": "pretrained/s10/s10_stairs_stable_up_57d_model499.onnx",
+    "destination": "archive/finals_hlc_llc_20260906/pretrained/s10/s10_stairs_stable_up_57d_model499.onnx",
+    "files": 1,
+    "bytes": 785785
+  },
+  {
+    "source": "outputs/2026-08-26",
+    "destination": "archive/finals_hlc_llc_20260906/outputs/2026-08-26",
+    "files": 100,
+    "bytes": 1490716
+  },
+  {
+    "source": "outputs/2026-08-27",
+    "destination": "archive/finals_hlc_llc_20260906/outputs/2026-08-27",
+    "files": 112,
+    "bytes": 1697346
+  },
+  {
+    "source": "outputs/2026-08-28",
+    "destination": "archive/finals_hlc_llc_20260906/outputs/2026-08-28",
+    "files": 4,
+    "bytes": 65013
+  },
+  {
+    "source": "outputs/2026-08-29",
+    "destination": "archive/finals_hlc_llc_20260906/outputs/2026-08-29",
+    "files": 40,
+    "bytes": 650120
+  },
+  {
+    "source": "outputs/2026-08-30",
+    "destination": "archive/finals_hlc_llc_20260906/outputs/2026-08-30",
+    "files": 176,
+    "bytes": 2848595
+  },
+  {
+    "source": "outputs/2026-08-31",
+    "destination": "archive/finals_hlc_llc_20260906/outputs/2026-08-31",
+    "files": 128,
+    "bytes": 2069010
+  },
+  {
+    "source": "outputs/2026-09-01",
+    "destination": "archive/finals_hlc_llc_20260906/outputs/2026-09-01",
+    "files": 248,
+    "bytes": 3979280
+  },
+  {
+    "source": "outputs/2026-09-02",
+    "destination": "archive/finals_hlc_llc_20260906/outputs/2026-09-02",
+    "files": 16,
+    "bytes": 256872
+  },
+  {
+    "source": "docs/finals/development_progress.md",
+    "destination": "docs/archive/finals_hlc_llc_20260906/development_progress.md",
+    "files": 1,
+    "bytes": 110977
+  },
+  {
+    "source": "docs/finals/development_experience.md",
+    "destination": "docs/archive/finals_hlc_llc_20260906/development_experience.md",
+    "files": 1,
+    "bytes": 123467
+  },
+  {
+    "source": "docs/finals/external_industry_consultation_brief.md",
+    "destination": "docs/archive/finals_hlc_llc_20260906/external_industry_consultation_brief.md",
+    "files": 1,
+    "bytes": 39575
+  },
+  {
+    "source": "LOCAL_RL_PROJECT_STATUS.md",
+    "destination": "docs/archive/finals_hlc_llc_20260906/local_project_status_20260905.md",
+    "files": 1,
+    "bytes": 62255
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_paper_r0.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_paper_r0.py",
+    "files": 1,
+    "bytes": 40177
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_ppo_signal_audit.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_ppo_signal_audit.py",
+    "files": 1,
+    "bytes": 32150
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_r002aa.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_r002aa.py",
+    "files": 1,
+    "bytes": 17083
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_r002ab.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_r002ab.py",
+    "files": 1,
+    "bytes": 24418
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_r002ac.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_r002ac.py",
+    "files": 1,
+    "bytes": 16487
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_r002ad.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_r002ad.py",
+    "files": 1,
+    "bytes": 27738
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_r002ae.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_r002ae.py",
+    "files": 1,
+    "bytes": 8094
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_r002af.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_r002af.py",
+    "files": 1,
+    "bytes": 22161
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_r002s.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_r002s.py",
+    "files": 1,
+    "bytes": 41571
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_r002t.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_r002t.py",
+    "files": 1,
+    "bytes": 40570
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_r002u.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_r002u.py",
+    "files": 1,
+    "bytes": 37717
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_r002v.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_r002v.py",
+    "files": 1,
+    "bytes": 68414
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_r002w_eval.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_r002w_eval.py",
+    "files": 1,
+    "bytes": 5803
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_r002w.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_r002w.py",
+    "files": 1,
+    "bytes": 27675
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_r002x.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_r002x.py",
+    "files": 1,
+    "bytes": 28247
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_r002y.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_r002y.py",
+    "files": 1,
+    "bytes": 75019
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_symmetry_audit.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_symmetry_audit.py",
+    "files": 1,
+    "bytes": 47684
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/s10_teacher_warmstart.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/s10_teacher_warmstart.py",
+    "files": 1,
+    "bytes": 42972
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/test_s10_paper_r0.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/test_s10_paper_r0.py",
+    "files": 1,
+    "bytes": 4237
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/test_s10_ppo_signal_audit.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/test_s10_ppo_signal_audit.py",
+    "files": 1,
+    "bytes": 2506
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/test_s10_r002aa.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/test_s10_r002aa.py",
+    "files": 1,
+    "bytes": 213
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/test_s10_r002ab.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/test_s10_r002ab.py",
+    "files": 1,
+    "bytes": 3247
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/test_s10_r002af.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/test_s10_r002af.py",
+    "files": 1,
+    "bytes": 1478
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/test_s10_r002s.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/test_s10_r002s.py",
+    "files": 1,
+    "bytes": 1910
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/test_s10_r002t.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/test_s10_r002t.py",
+    "files": 1,
+    "bytes": 2102
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/test_s10_r002v.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/test_s10_r002v.py",
+    "files": 1,
+    "bytes": 3763
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/test_s10_r002y.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/test_s10_r002y.py",
+    "files": 1,
+    "bytes": 1863
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/test_s10_symmetry.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/test_s10_symmetry.py",
+    "files": 1,
+    "bytes": 4668
+  },
+  {
+    "source": "scripts/reinforcement_learning/rsl_rl/test_s10_teacher_warmstart.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/scripts/reinforcement_learning/rsl_rl/test_s10_teacher_warmstart.py",
+    "files": 1,
+    "bytes": 7207
+  },
+  {
+    "source": "source/rl_training/rl_training/s10_r002aa_reward.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/source/rl_training/rl_training/s10_r002aa_reward.py",
+    "files": 1,
+    "bytes": 1222
+  },
+  {
+    "source": "source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/config/wheeled/deeprobotics_s10/symmetry.py",
+    "destination": "archive/finals_hlc_llc_20260906/code/source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/config/wheeled/deeprobotics_s10/symmetry.py",
+    "files": 1,
+    "bytes": 3058
+  }
+]

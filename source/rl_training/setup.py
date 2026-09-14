@@ -22,6 +22,7 @@ INSTALL_REQUIRES = [
     "psutil",
     "colorama",
     "xacrodoc",
+    "onnx",
     # amp
     "numpy",
     "pandas",

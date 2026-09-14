@@ -16,7 +16,7 @@ from rl_training.assets import ISAACLAB_ASSETS_DATA_DIR
 
 DEEPROBOTICS_LITE3_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_ASSETS_DATA_DIR}/Lite3/Lite3_usd/Lite3.usd",
+        usd_path=f"{ISAACLAB_ASSETS_DATA_DIR}/Lite3/usd/Lite3.usd",
         activate_contact_sensors=True,
         rigid_props=sim_utils.RigidBodyPropertiesCfg(
             disable_gravity=False,
@@ -69,7 +69,7 @@ DEEPROBOTICS_LITE3_CFG = ArticulationCfg(
 
 DEEPROBOTICS_M20_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_ASSETS_DATA_DIR}/M20/M20_usd/M20.usd",
+        usd_path=f"{ISAACLAB_ASSETS_DATA_DIR}/M20/usd/M20.usd",
         activate_contact_sensors=True,
         rigid_props=sim_utils.RigidBodyPropertiesCfg(
             disable_gravity=False,
@@ -121,6 +121,85 @@ DEEPROBOTICS_M20_CFG = ArticulationCfg(
             max_delay=1,
         ),
     },
+)
+
+DEEPROBOTICS_S10_CFG = ArticulationCfg(
+    spawn=sim_utils.UrdfFileCfg(
+        asset_path=os.path.join(os.path.dirname(__file__), "data", "S10", "urdf", "S10.urdf"),
+        fix_base=False,
+        merge_fixed_joints=True,
+        replace_cylinders_with_capsules=False,
+        activate_contact_sensors=True,
+        rigid_props=sim_utils.RigidBodyPropertiesCfg(
+            disable_gravity=False,
+            retain_accelerations=False,
+            linear_damping=0.0,
+            angular_damping=0.0,
+            max_linear_velocity=1000.0,
+            max_angular_velocity=1000.0,
+            max_depenetration_velocity=1.0,
+        ),
+        articulation_props=sim_utils.ArticulationRootPropertiesCfg(
+            enabled_self_collisions=False,
+            solver_position_iteration_count=4,
+            solver_velocity_iteration_count=1,
+            fix_root_link=False,
+        ),
+        # S10 limits come from S10.urdf; actuator PD below is the only drive gain.
+        joint_drive=sim_utils.UrdfConverterCfg.JointDriveCfg(
+            gains=sim_utils.UrdfConverterCfg.JointDriveCfg.PDGainsCfg(stiffness=0.0, damping=0.0)
+        ),
+    ),
+    init_state=ArticulationCfg.InitialStateCfg(
+        pos=(0.0, 0.0, 0.5),
+        joint_pos={
+            ".*hipx_joint": 0.0,
+            "f[l,r]_hipy_joint": -0.3,
+            "h[l,r]_hipy_joint": 0.3,
+            "f[l,r]_knee_joint": 0.6,
+            "h[l,r]_knee_joint": -0.6,
+            ".*wheel_joint": 0.0,
+        },
+        joint_vel={".*": 0.0},
+    ),
+    soft_joint_pos_limit_factor=0.9,
+    actuators={
+        "leg": DelayedPDActuatorCfg(
+            joint_names_expr=[".*hipx_joint", ".*hipy_joint", ".*knee_joint"],
+            effort_limit=50.0,
+            velocity_limit=25.76,
+            stiffness=80.0,
+            damping=2.0,
+            friction=0.0,
+            armature=0.0,
+            min_delay=0,
+            max_delay=1,
+        ),
+        "wheel": DelayedPDActuatorCfg(
+            joint_names_expr=[".*wheel_joint"],
+            effort_limit=14.0,
+            velocity_limit=65.5,
+            stiffness=0.0,
+            damping=0.6,
+            friction=0.0,
+            armature=0.0,
+            min_delay=0,
+            max_delay=1,
+        ),
+    },
+)
+
+# Isaac Sim 5.1 can lose the Vulkan device when its URDF importer and the
+# generated S10 USD are used in the same process.  Keep the URDF-backed config
+# above as the conversion source, while training loads the bundled conversion
+# directly.  The USD was generated from that exact config with zero joint-drive
+# gains, so S10's own URDF limits remain authoritative.
+DEEPROBOTICS_S10_PRECONVERTED_CFG = DEEPROBOTICS_S10_CFG.copy()
+DEEPROBOTICS_S10_PRECONVERTED_CFG.spawn = sim_utils.UsdFileCfg(
+    usd_path=os.path.join(os.path.dirname(__file__), "data", "S10", "usd", "S10.usd"),
+    activate_contact_sensors=DEEPROBOTICS_S10_CFG.spawn.activate_contact_sensors,
+    rigid_props=DEEPROBOTICS_S10_CFG.spawn.rigid_props,
+    articulation_props=DEEPROBOTICS_S10_CFG.spawn.articulation_props,
 )
 
 

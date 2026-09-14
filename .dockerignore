@@ -1,0 +1,14 @@
+.git
+.vscode
+.codex
+.codex-tmp
+archive
+artifacts
+logs
+outputs
+exported
+tmp
+.pytest_cache
+**/__pycache__
+*.pyc
+*.dmp

@@ -1,0 +1,17 @@
+strategy_router:
+  ros__parameters:
+    climb_enabled: false
+    stairs57_enabled: true
+    # Displayed WP26->27 and WP28->29 (course indices 25->26 and 27->28).
+    stairs57_segments: [25, 26, 27, 28]
+    stairs57_command_forward: 0.35
+    stairs57_navigation_lateral_limit: 0.0
+    stairs57_navigation_yaw_rate_limit: 0.0
+    stairs57_entry_speed_min: 0.20
+    stairs57_entry_speed_max: 0.40
+    ready_dwell: 0.0
+    max_lateral_error: 0.20
+    max_heading_error_deg: 3.5
+    max_entry_yaw_rate: 0.50
+    align_yaw_rate: 0.50
+    align_timeout: 40.0

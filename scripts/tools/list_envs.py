@@ -66,7 +66,7 @@ def main():
             # increment count
             index += 1
 
-    print(table)
+    print(table, flush=True)
 
 
 if __name__ == "__main__":
