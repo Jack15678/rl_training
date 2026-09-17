@@ -39,6 +39,8 @@ parser.add_argument(
 )
 parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment")
 parser.add_argument("--max_iterations", type=int, default=None, help="RL Policy training iterations.")
+parser.add_argument("--stage_start_checkpoint", type=str, default=None,
+    help="Original checkpoint for this continuation stage; retain it when recovering a later checkpoint.")
 parser.add_argument("--actor_onnx", type=str, default=None, help="Warm-start only the actor from a 57-D ONNX policy.")
 parser.add_argument("--round2_actor_checkpoint", type=str, default=None)
 parser.add_argument("--round2_initial_reference", type=str, default=None)
@@ -60,7 +62,10 @@ cli_args.add_rsl_rl_args(parser)
 # append AppLauncher cli args
 AppLauncher.add_app_launcher_args(parser)
 args_cli, hydra_args = parser.parse_known_args()
-turn_stop = args_cli.task == "Flat-TurnStop-57D-Deeprobotics-S10-v0"
+turn_stop = args_cli.task in ("Flat-TurnStop-57D-Deeprobotics-S10-v0", "Flat-TurnStop-R2-57D-Deeprobotics-S10-v0")
+turn_stop_r2 = args_cli.task == "Flat-TurnStop-R2-57D-Deeprobotics-S10-v0"
+if args_cli.stage_start_checkpoint and not os.path.isfile(args_cli.stage_start_checkpoint):
+    parser.error("--stage_start_checkpoint must be an existing explicit checkpoint")
 if turn_stop and (not args_cli.resume or not args_cli.checkpoint or not os.path.isfile(args_cli.checkpoint)):
     parser.error("TurnStop continuation requires --resume and an explicit existing --checkpoint path.")
 if turn_stop and (args_cli.flat_reference_root or args_cli.retention_dataset or args_cli.flat_ablation):
@@ -287,6 +292,17 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         print(f"[INFO]: Loading model checkpoint from: {resume_path}")
         # load previously trained model
         runner.load(resume_path)
+        continuation_stage_start = None
+        if turn_stop:
+            original = torch.load(args_cli.stage_start_checkpoint or resume_path, map_location="cpu", weights_only=True)
+            continuation_stage_start = int(original["iter"])+1
+            if turn_stop_r2:
+                source = torch.load(resume_path, map_location="cpu", weights_only=True)
+                state = (source.get("infos") or {}).get("s10_turn_stop_round2", {})
+                if state.get("stage_start_updates") != continuation_stage_start:
+                    state = {}
+                env.unwrapped.s10_training_state = state
+                env.unwrapped.s10_lift_level = int(state.get("lift_level", env_cfg.lift_level))
         if args_cli.flat_ablation or round2 or turn_stop:
             # Saved iter is the completed update's index; continue at the next index.
             runner.current_learning_iteration += 1
@@ -372,14 +388,14 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     elif args_cli.task in ("Flat-M20-57D-Deeprobotics-S10-v0", "Flat-M20-Native-57D-Deeprobotics-S10-v0") or round2 or turn_stop:
         from s10_flat_m20_telemetry import install_telemetry
         install_telemetry(runner, env.unwrapped, log_dir, checkpoint_interval=100 if turn_stop else 0,
-                          stage_start_updates=1000 if turn_stop else None)
+                          stage_start_updates=continuation_stage_start if turn_stop else None)
     if round2:
         from s10_flat_m20_round2 import install
         install(runner, env.unwrapped, log_dir, save_every=50 if round3 else 100)
     if round3:
         from s10_flat_m20_round3 import install as install_kl_guard, BranchStop
         install_kl_guard(runner, env.unwrapped, log_dir)
-    random_episode_start = args_cli.flat_ablation not in ("E", "F") and not round2
+    random_episode_start = args_cli.flat_ablation not in ("E", "F") and not round2 and not turn_stop_r2
     if round3:
         try:
             runner.learn(num_learning_iterations=agent_cfg.max_iterations, init_at_random_ep_len=False)

@@ -50,3 +50,8 @@
 服务器接入检查已通过：32环境、1100控制步/22秒物理过程，57/60/16维，源checkpoint的actor/critic/std/optimizer逐张量恢复一致，next_iteration=1000；gait_level仍为0。记录9585个停车请求样本、7535个转向样本；当前冻结策略未产生合格对角支撑或交换，不将“接入通过”写成“已学会步态”。本轮1个检查容器正常退出、无OOM，运行约248.115秒；新增PPO=0，没有启动正式续训。
 
 证据：[接入结果](../../artifacts/s10_flat_turn_stop_20260914/preparation/turn_stop_check.json)、[恢复核验](../../artifacts/s10_flat_turn_stop_20260914/preparation/turn_stop_check.resume.json)、[实际配置](../../artifacts/s10_flat_turn_stop_20260914/preparation/turn_stop_check.env.yaml)、[容器状态](../../artifacts/s10_flat_turn_stop_20260914/preparation/container.json)。原严格验收CPU检查和命令分组检查也通过。有限值与接口通过不等于步态或执行器稳定性完整验收。正式执行见 [新对话prompt](s10_flat_turn_stop_prompt_20260914.md)。
+
+
+## 正式执行结果（同日追加）
+
+执行对话已按用户授权完成Native1000完整续训至累计2000；新增1000、4096环境，恢复故障段1+999不追加预算。严格及长保持/再启动仍未通过完整资格，对角交换为0；官方保留。全部checkpoint、研究ONNX、录像及资源已交付，见[正式结果报告](s10_flat_turn_stop_results_20260914.md)。以上代码准备和检查记录作为历史证据保留。

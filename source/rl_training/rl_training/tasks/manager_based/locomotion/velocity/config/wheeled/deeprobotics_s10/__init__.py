@@ -13,6 +13,15 @@ for group in ("A", "B"):
 from . import agents
 
 gym.register(
+    id="Flat-TurnStop-R2-57D-Deeprobotics-S10-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv", disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.flat_turn_stop_round2_env_cfg:DeeproboticsS10FlatTurnStopRound2EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.flat_turn_stop_round2_env_cfg:DeeproboticsS10FlatTurnStopRound2PPORunnerCfg",
+    },
+)
+
+gym.register(
     id="Flat-TurnStop-57D-Deeprobotics-S10-v0",
     entry_point="isaaclab.envs:ManagerBasedRLEnv", disable_env_checker=True,
     kwargs={

@@ -106,10 +106,14 @@ class DiagonalTurnGait(ManagerTermBase):
     def __call__(self, env, command_name, sensor_cfg, asset_cfg, wheel_radius=0.081,
                  clearance=0.025, support_force=5.0, air_force=1.0,
                  min_phase_seconds=0.08, max_phase_seconds=0.6, max_exchange_seconds=1.2,
-                 linear_threshold=0.5, yaw_threshold=0.05, exchange_bonus=0.2, support_bonus=0.1):
+                 linear_threshold=0.5, yaw_threshold=0.05, exchange_bonus=0.2, support_bonus=0.1,
+                 lateral_threshold=None, full_command_tracking=False):
         command = env.command_manager.get_command(command_name)
         gate = (command[:, :2].norm(dim=1) < linear_threshold) & (command[:, 2].abs() > yaw_threshold)
         sign = command[:, 2].sign()
+        if lateral_threshold is not None:
+            gate = (command[:, 1].abs() > lateral_threshold) | (command[:, 2].abs() > yaw_threshold)
+            sign = command[:, 1].sign()*3+command[:, 2].sign()
         self.reset((~gate | (sign != self.command_sign)).nonzero(as_tuple=False).flatten())
         self.command_sign.copy_(sign)
         data = env.scene[asset_cfg.name].data
@@ -138,6 +142,11 @@ class DiagonalTurnGait(ManagerTermBase):
         yaw_scale = (0.5 * target.abs()).clamp_min(0.1)
         tracking = response * torch.exp(-((actual_yaw - target) / yaw_scale).square())
         tracking *= torch.exp(-(data.root_lin_vel_b[:, :2] - command[:, :2]).square().sum(dim=1) / 0.15**2)
+        if full_command_tracking:
+            actual = torch.cat((data.root_lin_vel_b[:, :2], data.root_ang_vel_b[:, 2:3]), dim=1)
+            active = command.abs() > command.new_tensor([.03, .03, .05])
+            response = torch.where(active, (actual*command/command.square().clamp_min(1e-6)).clamp(0, 1), 1.).amin(dim=1)
+            tracking = response*torch.exp(-((actual-command)/command.new_tensor([.15, .15, .25])).square().sum(dim=1))
         support = qualified & (self.since_exchange <= max_phase_seconds)
         reward = (exchange_bonus * exchange / env.step_dt + support_bonus * support) * tracking
         _record(env, turn_samples=gate, diagonal_support_samples=qualified,

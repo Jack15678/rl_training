@@ -1141,10 +1141,10 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         from s10_flat_eval import configure_evaluation
         if args_cli.flat_acceptance:
             from s10_flat_acceptance import configure_evaluation
-        if task_name not in ("Flat-57D-Deeprobotics-S10-v0", "Flat-M20-57D-Deeprobotics-S10-v0", "Flat-M20-Native-57D-Deeprobotics-S10-v0", "Flat-TurnStop-57D-Deeprobotics-S10-v0", "Flat-M20-R2A-57D-Deeprobotics-S10-v0", "Flat-M20-R2B-57D-Deeprobotics-S10-v0", "Flat-M20-R3C-57D-Deeprobotics-S10-v0", "Flat-M20-R3R-57D-Deeprobotics-S10-v0"):
+        if task_name not in ("Flat-57D-Deeprobotics-S10-v0", "Flat-M20-57D-Deeprobotics-S10-v0", "Flat-M20-Native-57D-Deeprobotics-S10-v0", "Flat-TurnStop-57D-Deeprobotics-S10-v0", "Flat-TurnStop-R2-57D-Deeprobotics-S10-v0", "Flat-M20-R2A-57D-Deeprobotics-S10-v0", "Flat-M20-R2B-57D-Deeprobotics-S10-v0", "Flat-M20-R3C-57D-Deeprobotics-S10-v0", "Flat-M20-R3R-57D-Deeprobotics-S10-v0"):
             raise ValueError("Flat evaluation requires an S10 Flat57D or Flat-M20-57D task")
         configure_evaluation(env_cfg, args_cli.flat_repeats)
-        if task_name in ("Flat-M20-Native-57D-Deeprobotics-S10-v0", "Flat-TurnStop-57D-Deeprobotics-S10-v0"):
+        if task_name in ("Flat-M20-Native-57D-Deeprobotics-S10-v0", "Flat-TurnStop-57D-Deeprobotics-S10-v0", "Flat-TurnStop-R2-57D-Deeprobotics-S10-v0"):
             # Fixed nominal acceptance is separate from the randomized training recipe.
             for event_name in (
                 "randomize_rigid_body_material", "randomize_rigid_body_mass",
@@ -1279,6 +1279,10 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         runner_class = resolve_callable(runner_class_name) if is_custom_runner else OnPolicyRunner
         ppo_runner = runner_class(env, train_cfg, log_dir=None, device=agent_cfg.device)
         ppo_runner.load(resume_path)
+        if getattr(env.unwrapped.cfg, "turn_stop_round2", False):
+            state = torch.load(resume_path, map_location="cpu", weights_only=True)
+            level = int((state.get("infos") or {}).get("s10_turn_stop_round2", {}).get("lift_level", 0))
+            env.unwrapped.s10_lift_level = env.unwrapped.cfg.lift_level = level
 
         # obtain the trained policy for inference
         policy = ppo_runner.get_inference_policy(device=env.unwrapped.device)

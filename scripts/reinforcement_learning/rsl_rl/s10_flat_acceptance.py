@@ -149,7 +149,9 @@ def evaluate(env, policy, output_path, repeats=10, **unused):
     failed, fallen, collision = (torch.zeros_like(alive) for _ in range(3))
     history, obs_samples, action_samples = [], [], []
     behavior_history = []
-    capture_behavior = getattr(base.cfg.rewards, "diagonal_turn_gait", None) is not None
+    capture_motion = getattr(base.cfg, "turn_stop_round2", False)
+    physical_history, root_history, dense_reward_history, next_actions = [], [], [], []
+    capture_behavior = getattr(base.cfg.rewards, "diagonal_turn_gait", None) is not None or capture_motion
     if capture_behavior:
         wheel_names = ["fl_wheel", "hr_wheel", "fr_wheel", "hl_wheel"]
         wheel_bodies = robot.find_bodies(wheel_names, preserve_order=True)[0]
@@ -204,12 +206,20 @@ def evaluate(env, policy, output_path, repeats=10, **unused):
                     robot.data.joint_pos[:, leg_joints],
                     robot.data.body_pos_w[:, wheel_bodies, 2] - base.scene.env_origins[:, 2:3] - 0.081,
                     wheel_force[..., 2].amin(dim=1), wheel_force.norm(dim=-1).amax(dim=1)), -1).cpu().numpy())
+            if capture_motion:
+                physical_history.append(torch.stack((robot.data.joint_pos, robot.data.joint_vel,
+                    robot.data.joint_pos_target, robot.data.joint_vel_target,
+                    robot.data.computed_torque, robot.data.applied_torque), dim=1).cpu().numpy().copy())
+                root_history.append(robot.data.root_state_w.cpu().numpy().copy())
+                next_actions.append(action.cpu().numpy().copy())
             if step%25 == 0:
                 obs_samples.append(obs["policy"][::repeats].cpu().numpy())
                 action_samples.append(action[::repeats].cpu().numpy())
             if step == round(20/dt):
                 break
             _, _, done, _ = env.step(action)
+            if capture_motion:
+                dense_reward_history.append(base.reward_manager._step_reward.cpu().numpy().copy())
             failed |= alive & done.bool()
             alive &= ~done.bool()
     finally:
@@ -227,6 +237,13 @@ def evaluate(env, policy, output_path, repeats=10, **unused):
                 base.cfg.leg_joint_names + [f"{name}_clearance" for name in wheel_names] +
                 [f"{name}_support_fz_min" for name in wheel_names] + [f"{name}_force_norm_max" for name in wheel_names]),
             valid=trace[:, :, 6].astype(bool), pose_velocity_trace=trace)
+    if capture_motion:
+        np.savez_compressed(path.with_suffix(".motion.npz"), time_s=time,
+            physical=np.stack(physical_history), root_state=np.stack(root_history),
+            policy_action_next=np.stack(next_actions), weighted_reward_rate=np.stack(dense_reward_history),
+            reward_names=np.array(base.reward_manager.active_terms), joint_names=np.array(robot.joint_names),
+            physical_columns=np.array(["joint_pos", "joint_vel", "position_target", "velocity_target", "computed_torque", "applied_torque"]),
+            target_timing="targets are last applied at sampled state; policy_action_next is applied over next control interval")
     if nonfinite or len(trace) != round(20/dt)+1:
         report = dict(status="invalid_nonfinite", core_qualified=False)
     else:
