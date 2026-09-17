@@ -93,7 +93,8 @@ def main():
         extra = {'feet_air_time_ang_z_M20', 'joint_mirror', 'stand_still'} | posture_terms
         expected_changes.update(extra)
         baseline = DeeproboticsS10FlatM20PhaseDEnvCfg().rewards.to_dict()
-        assert {key for key in a if a[key] != baseline[key]} == extra
+        assert {key for key in a if a[key] != baseline[key]} == extra | {'rotation_gait_status'}
+        assert cfg.rewards.rotation_gait_status.params['target_height'] == .035
         term = cfg.rewards.feet_air_time_ang_z_M20
         assert term.weight == 5. and term.params['use_gait_level'] is False
         assert term.params['threshold'] == .15 and term.params['foot_height_threshold'] == .01

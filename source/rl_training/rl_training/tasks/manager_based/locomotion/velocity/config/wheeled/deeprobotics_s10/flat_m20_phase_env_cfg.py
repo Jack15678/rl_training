@@ -12,7 +12,7 @@ def phase_turn_side(env, asset_cfg: SceneEntityCfg, cycle_time: float):
     """Existing phase trajectory, enabled for lateral/yaw components including mixtures."""
     reward = mdp.phase_foot_trajectory_exp(
         env, command_name="base_velocity", asset_cfg=asset_cfg, cycle_time=cycle_time,
-        std=.05, phase_offsets=(0., 1., 1., 0.), gait_span=0., gait_psi=.04,
+        std=.05, phase_offsets=(0., 1., 1., 0.), gait_span=0., gait_psi=.06,
         gait_delta=0., stance_span=1., stand_ref_z_offset=0., velocity_weight=0.,
         use_gait_level=False,
     )
@@ -79,6 +79,7 @@ class DeeproboticsS10FlatM20PhaseEEnvCfg(DeeproboticsS10FlatM20PhaseDEnvCfg):
 
     def __post_init__(self):
         super().__post_init__()
+        self.rewards.rotation_gait_status.params["target_height"] = .035
         air = self.rewards.feet_air_time_ang_z_M20
         air.weight = 5.
         air.params.update(use_gait_level=False, lateral_cmd_threshold=.1, cmd_threshold=.1,

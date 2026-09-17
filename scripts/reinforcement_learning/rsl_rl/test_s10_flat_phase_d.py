@@ -50,6 +50,11 @@ def main():
     torch.testing.assert_close(status(env, **params, **extra, use_gait_level=False), gate)
     height[:, [1, 2], 2] = .04
     assert status(env, **params, **extra, use_gait_level=False).eq(0).all()
+    # E's 35 mm threshold is strict and binary: the first value above it earns 1.
+    for gap, expected in ((.0349, 0.), (.035, 0.), (.0351, 1.), (.04, 1.), (.06, 1.)):
+        height[:, [1, 2], 2] = gap
+        actual = status(env, **params, asset_cfg=extra['asset_cfg'], target_height=.035, use_gait_level=False)
+        torch.testing.assert_close(actual, gate * expected)
     symmetry_params = dict(**params, target_duty=.5, std=.2)
     term = namespace['RotationGaitSymmetry'](NS(params=symmetry_params), env)
     for i in range(250):
