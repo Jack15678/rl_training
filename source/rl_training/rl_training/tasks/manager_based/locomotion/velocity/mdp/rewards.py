@@ -359,10 +359,12 @@ def joint_pos_penalty_except_turn_side_cmd(
     high_terrain_penalty_scale: float = 0.5,
     stop_linear_threshold: float | None = None,
     stop_yaw_threshold: float | None = None,
+    include_mixed_commands: bool = False,
 ) -> torch.Tensor:
     """Joint position penalty disabled for two command patterns.
 
-    Disable when either:
+    With include_mixed_commands, either lateral/yaw component suffices regardless of vx.
+    Otherwise disable when either:
     1) |cmd_z| > ang_cmd_threshold and ||[cmd_x, cmd_y]|| < xy_norm_max
     2) |cmd_y| > y_cmd_threshold and ||[cmd_x, cmd_z]|| < xz_norm_max
 
@@ -381,10 +383,11 @@ def joint_pos_penalty_except_turn_side_cmd(
     )
 
     cmd = env.command_manager.get_command(command_name)
-    gate_turn = (torch.abs(cmd[:, 2]) > ang_cmd_threshold) & (torch.linalg.norm(cmd[:, :2], dim=1) < xy_norm_max)
-    gate_side = (torch.abs(cmd[:, 1]) > y_cmd_threshold) & (
-        torch.linalg.norm(torch.stack((cmd[:, 0], cmd[:, 2]), dim=1), dim=1) < xz_norm_max
-    )
+    gate_turn = torch.abs(cmd[:, 2]) > ang_cmd_threshold
+    gate_side = torch.abs(cmd[:, 1]) > y_cmd_threshold
+    if not include_mixed_commands:
+        gate_turn &= torch.linalg.norm(cmd[:, :2], dim=1) < xy_norm_max
+        gate_side &= torch.linalg.norm(cmd[:, [0, 2]], dim=1) < xz_norm_max
     disable_gate = gate_turn | gate_side
     reward = reward * (~disable_gate).float()
 

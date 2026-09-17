@@ -89,7 +89,8 @@ def main():
             assert term.weight == weight and term.params['use_gait_level'] is False
             assert term.params['lin_vel_threshold'] == .5 and term.params['ang_vel_threshold'] == .05
     if args.group == 'E':
-        extra = {'feet_air_time_ang_z_M20', 'joint_mirror', 'stand_still'}
+        posture_terms = {'hipx_joint_pos_penalty', 'hipy_joint_pos_penalty', 'knee_joint_pos_penalty'}
+        extra = {'feet_air_time_ang_z_M20', 'joint_mirror', 'stand_still'} | posture_terms
         expected_changes.update(extra)
         baseline = DeeproboticsS10FlatM20PhaseDEnvCfg().rewards.to_dict()
         assert {key for key in a if a[key] != baseline[key]} == extra
@@ -102,6 +103,11 @@ def main():
         assert cfg.rewards.joint_mirror.params['use_gait_level'] is False
         assert cfg.rewards.joint_mirror.params['command_name'] == 'base_velocity'
         assert cfg.rewards.stand_still.func is rewards.stand_still_without_cmd
+        for name in posture_terms:
+            term = getattr(cfg.rewards, name)
+            assert term.func is rewards.joint_pos_penalty_except_turn_side_cmd
+            assert term.params['include_mixed_commands'] is True
+            assert term.params['ang_cmd_threshold'] == term.params['y_cmd_threshold'] == .1
     assert set(changed) == expected_changes, changed
     assert rewards.gait_level == 0.
     cfg.seed = 42

@@ -87,6 +87,10 @@ class DeeproboticsS10FlatM20PhaseEEnvCfg(DeeproboticsS10FlatM20PhaseDEnvCfg):
         self.rewards.feet_air_time = None
         self.rewards.joint_mirror.params.update(
             use_gait_level=False, command_name="base_velocity", lateral_cmd_threshold=.1, yaw_cmd_threshold=.1)
+        for name in ("hipx_joint_pos_penalty", "hipy_joint_pos_penalty", "knee_joint_pos_penalty"):
+            term = getattr(self.rewards, name)
+            term.func = mdp.joint_pos_penalty_except_turn_side_cmd
+            term.params.update(include_mixed_commands=True, ang_cmd_threshold=.1, y_cmd_threshold=.1)
         legs = SceneEntityCfg("robot", joint_names=self.leg_joint_names, preserve_order=True)
         self.rewards.stand_still = RewardTermCfg(
             func=mdp.stand_still_without_cmd, weight=-1.,

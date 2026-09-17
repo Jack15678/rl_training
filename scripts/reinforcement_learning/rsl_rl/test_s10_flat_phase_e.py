@@ -7,7 +7,8 @@ import torch
 
 source = (Path(__file__).resolve().parents[3] /
           'source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/mdp/rewards.py').read_text(encoding='utf-8')
-names = {'get_gait_level_tensor', 'feet_air_time_ang_z_cmd_M20', 'joint_mirror', 'stand_still_without_cmd'}
+names = {'get_gait_level_tensor', 'feet_air_time_ang_z_cmd_M20', 'joint_mirror', 'stand_still_without_cmd',
+         'joint_pos_penalty', 'joint_pos_penalty_except_turn_side_cmd'}
 definitions = [ast.get_source_segment(source, node) for node in ast.parse(source).body
                if isinstance(node, ast.FunctionDef) and node.name in names]
 namespace = dict(torch=torch, gait_level=0., SceneEntityCfg=lambda name: NS(name=name))
@@ -31,6 +32,7 @@ def main():
     q[:, 0] = .2
     indices = dict(fl=[0,1,2], fr=[3,4,5], hl=[6,7,8], hr=[9,10,11])
     asset = NS(data=NS(body_pos_w=height, joint_pos=q, default_joint_pos=torch.zeros_like(q),
+                       root_lin_vel_b=torch.zeros(n,3),
                        projected_gravity_b=torch.tensor([[0.,0.,-1.]]).repeat(n,1)),
                find_joints=lambda name: (indices[name], [name]*3))
     sensor = NS(data=NS(current_contact_time=contact, last_air_time=last_air),
@@ -84,6 +86,15 @@ def main():
     expected = torch.zeros(n)
     expected[8] = .2
     torch.testing.assert_close(cost, expected)  # Pure yaw must not activate the standing cost.
+    posture = namespace['joint_pos_penalty_except_turn_side_cmd']
+    posture_params = dict(command_name='base_velocity', asset_cfg=NS(name='robot', joint_ids=slice(None)),
+                          stand_still_scale=5., velocity_threshold=.5, command_threshold=.1)
+    legacy = posture(env, **posture_params)
+    assert legacy[4:6].gt(0).all()  # Original mixed-command restriction is preserved by default.
+    expected = torch.tensor([0.,0.,0.,0.,0.,0.,.2,.2,1.,.2])
+    torch.testing.assert_close(posture(env, **posture_params, include_mixed_commands=True), expected)
+    asset.data.root_lin_vel_b.fill_(2.)
+    assert posture(env, **posture_params, include_mixed_commands=True)[:6].eq(0).all()
     assert namespace['gait_level'] == 0.
     print('PHASE_E_REWARD_CHECK_OK: both signs, high-vx mixtures, deadzones, clearance, per-env reset, mirror, stop')
 
