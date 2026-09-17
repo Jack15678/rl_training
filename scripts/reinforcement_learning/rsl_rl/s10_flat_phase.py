@@ -268,5 +268,10 @@ def evaluate(env, policy, out):
 
 try:
     main()
+except BaseException:
+    # Isaac shutdown can block; preserve the actual failure before closing the app.
+    import traceback
+    traceback.print_exc()
+    raise
 finally:
     app.close()
