@@ -973,6 +973,7 @@ def phase_foot_trajectory_exp(
     stance_span: float = 0.20,
     stand_ref_z_offset: float = -0.2,
     velocity_weight: float = 0.5,
+    use_gait_level: bool = True,
 ) -> torch.Tensor:
     """Track MuJoCo-style phase foot trajectory in body frame with exponential kernel."""
     asset: Articulation = env.scene[asset_cfg.name]
@@ -1096,7 +1097,7 @@ def phase_foot_trajectory_exp(
     #     f"vel(x,y,z)=({vel_offset_xyz_mean[0].item():.4f}, {vel_offset_xyz_mean[1].item():.4f}, {vel_offset_xyz_mean[2].item():.4f})"
     # )
     # print("Reward:", reward * gate.float())
-    return reward * gate.float() * get_gait_level_tensor(env)
+    return reward * gate.float() * (get_gait_level_tensor(env) if use_gait_level else 1.0)
 
 def foot_impact_velocity(
     env,

@@ -2,6 +2,16 @@ import gymnasium as gym
 
 for group in ("A", "B"):
     gym.register(
+        id=f"Flat-M20-Phase{group}-59D-Deeprobotics-S10-v0",
+        entry_point="isaaclab.envs:ManagerBasedRLEnv", disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"{__name__}.flat_m20_phase_env_cfg:DeeproboticsS10FlatM20Phase{group}EnvCfg",
+            "rsl_rl_cfg_entry_point": f"{__name__}.flat_m20_phase_env_cfg:DeeproboticsS10FlatM20PhasePPORunnerCfg",
+        },
+    )
+
+for group in ("A", "B"):
+    gym.register(
         id=f"Flat-M20-R2{group}-57D-Deeprobotics-S10-v0",
         entry_point="isaaclab.envs:ManagerBasedRLEnv", disable_env_checker=True,
         kwargs={

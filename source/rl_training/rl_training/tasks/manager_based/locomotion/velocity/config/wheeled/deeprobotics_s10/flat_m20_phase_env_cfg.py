@@ -1,0 +1,55 @@
+"""Native M20 Flat plus a common clock; B changes only three reward terms."""
+
+from isaaclab.managers import ObservationTermCfg, RewardTermCfg, SceneEntityCfg
+from isaaclab.utils import configclass
+
+from rl_training.tasks.manager_based.locomotion.velocity import mdp
+from rl_training.tasks.manager_based.locomotion.velocity.mdp.s10_turn_stop_round2_rewards import LegActionChange
+from .flat_m20_native_env_cfg import DeeproboticsS10FlatM20NativeEnvCfg, DeeproboticsS10FlatM20NativePPORunnerCfg
+
+
+def phase_turn_side(env, asset_cfg: SceneEntityCfg, cycle_time: float):
+    """Existing phase trajectory, enabled for lateral/yaw components including mixtures."""
+    reward = mdp.phase_foot_trajectory_exp(
+        env, command_name="base_velocity", asset_cfg=asset_cfg, cycle_time=cycle_time,
+        std=.05, phase_offsets=(0., 1., 1., 0.), gait_span=0., gait_psi=.04,
+        gait_delta=0., stance_span=1., stand_ref_z_offset=0., velocity_weight=0.,
+        use_gait_level=False,
+    )
+    command = env.command_manager.get_command("base_velocity")
+    return reward * ((command[:, 1].abs() > .1) | (command[:, 2].abs() > .1))
+
+
+@configclass
+class DeeproboticsS10FlatM20PhaseAEnvCfg(DeeproboticsS10FlatM20NativeEnvCfg):
+    phase_cycle_time: float = .6
+    phase_group: str = "A"
+
+    def __post_init__(self):
+        super().__post_init__()
+        for group in (self.observations.policy, self.observations.critic):
+            group.phase = ObservationTermCfg(func=mdp.phase, params={"cycle_time": self.phase_cycle_time})
+
+
+@configclass
+class DeeproboticsS10FlatM20PhaseBEnvCfg(DeeproboticsS10FlatM20PhaseAEnvCfg):
+    phase_group: str = "B"
+
+    def __post_init__(self):
+        super().__post_init__()
+        wheels = SceneEntityCfg("robot", body_names=["fl_wheel", "fr_wheel", "hl_wheel", "hr_wheel"], preserve_order=True)
+        legs = SceneEntityCfg("robot", joint_names=self.leg_joint_names, preserve_order=True)
+        self.rewards.phase_foot_trajectory_exp = RewardTermCfg(
+            func=phase_turn_side, weight=2., params={"asset_cfg": wheels, "cycle_time": self.phase_cycle_time})
+        self.rewards.joint_pos_limits = RewardTermCfg(func=mdp.joint_pos_limits, weight=-1., params={"asset_cfg": legs})
+        self.rewards.action_rate_l2 = RewardTermCfg(func=LegActionChange, weight=-.01,
+            params=dict(command_name="base_velocity", action_term_name="joint_pos", order=1, minimum_ratio=.25))
+
+
+@configclass
+class DeeproboticsS10FlatM20PhasePPORunnerCfg(DeeproboticsS10FlatM20NativePPORunnerCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.experiment_name = "s10_flat_phase_20260917"
+        self.max_iterations = 500
+        self.save_interval = 100
