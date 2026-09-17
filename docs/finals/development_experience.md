@@ -788,3 +788,13 @@ DenseDiagonalLift在初始1cm目标、vy=.25、实际三轴速度0、机身水�
 59维必须保持原57维前缀，末尾追加sin/cos；相位按50Hz策略步推进，零命令也推进，进入RL或模型切换时从[0,1]开始并清零last_action。每个模型槽保存自身维度和周期，切换时同步ONNX输入shape及观测缓存；任一槽为174维时需启动原高度图订阅。ONNX记录phase_cycle_time=.6、policy_dt=.02与观测布局；缺省周期仅兼容当前.6秒约定。
 
 验证使用真实MuJoCo trace逐帧回算观测、相位、ONNX动作和关节解码：1473帧，6次reset起点，覆盖59↔57及两份59模型；最大误差2.6684e-6。原始重力方向未单独记录，只检查观测重力单位范数；不把这项写成独立方向重建。Torch/ONNX导出各380样本最大差小于2.54e-6。Windows当前Python的onnx.checker调用异常退出，改用已安装ONNX Runtime实际推理核对，未更改全局依赖。限时停止时原ROS程序有context shutdown异常，进程已退出；接口推理验证与正常退出应分别记录。本次未改变MuJoCo已有1ms物理步长，不能与训练2.5ms混淆。
+
+本轮启动经验：Windows PowerShell将多行here-string管道传给`ssh ... bash -s`时，末尾CR可能附着在最后一个参数上。本次前两次C零PPO检查及首次C正式启动的checkpoint路径均被Docker实际argv记录为`model_499.pt\r`，导致FileNotFoundError；Isaac app.close又挂在退出render回调，掩盖原始异常。已添加退出前traceback日志，改用直接SSH命令后C零PPO检查正常退出。首次正式C加载前失败，无PPO/telemetry；保留失败容器日志，重新启动同一400预算。不要把这些失败误记为模型恢复或奖励逻辑失败。
+
+## 2026-09-17：Phase ABC900 与 MuJoCo 录像结论
+
+C仅绕过yaw air-time一项的gait门控，全局仍0。新增项400次全生效、平均加权率−.556，不代表行为收益；短腾空落脚按原公式仍受罚。A/B/C同初态Isaac综合70/80/60通过，C的±.5yaw响应比B强但仍不足，不能按某项均值宣称达标；单seed且原生adaptive KL有大幅波动。
+
+MuJoCo同一59维C++入口实录15段，机身与轮布局均持续转动，但±.5yaw实际只有约13%–38%，该场景B优于C。训练器里的改善不可直接作为sim2sim改善。视频需保留30秒持续指令、停顿及反向，同时显示实际速度和累计yaw，才能识别初始扭身后停转。所有片段和47,698帧策略trace已保存，未挑成功片段。
+
+沿用现有模拟循环时，SDK按50Hz墙钟推理，MuJoCo仿真/墙钟比约.87–.94；按仿真时间输出25fps并标明该比值，不称严格锁步。SDK原float(.02)相对理想步长的长序列相位偏差约1.85e−5；检查脚本按实际float步长核对且另报理想差，避免把数值舍入误差与输入布局错误混淆。完整记录见s10_flat_phase_abc_20260917.md及artifacts/s10_flat_phase_abc_20260917/videos。

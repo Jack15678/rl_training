@@ -17,6 +17,7 @@ def check(trace, policies):
     scale = np.array([.125, .25, .25, 5.]*4)
     previous = np.zeros(16)
     errors = dict(observation=0., phase=0., action=0., decoder=0.)
+    ideal_phase_error = 0.
     rows = [json.loads(line) for line in Path(trace).read_text().splitlines()]
     assert rows, 'No policy inference frames captured'
     widths, reset_frames = set(), []
@@ -41,8 +42,11 @@ def check(trace, policies):
         assert abs(np.linalg.norm(obs[3:6])-1.) < 1e-5
         if len(obs) == 59:
             cycle = float(session.get_modelmeta().custom_metadata_map.get('phase_cycle_time', '.6'))
-            angle = 2*np.pi*row['phase_step']*.02/cycle
+            # The SDK stores agent_timestep as float, then promotes it to double.
+            angle = 2*np.pi*row['phase_step']*float(np.float32(.02))/cycle
             errors['phase'] = max(errors['phase'], float(np.max(np.abs(obs[57:]-[np.sin(angle), np.cos(angle)]))))
+            ideal = 2*np.pi*row['phase_step']*.02/cycle
+            ideal_phase_error = max(ideal_phase_error, float(np.max(np.abs(obs[57:]-[np.sin(ideal), np.cos(ideal)]))))
         actual = np.array(row['raw_action_policy'])
         inferred = session.run(None, {'obs': obs[None]})[0][0]
         errors['action'] = max(errors['action'], float(np.max(np.abs(actual-inferred))))
@@ -50,7 +54,8 @@ def check(trace, policies):
         errors['decoder'] = max(errors['decoder'], float(np.max(np.abs(decoded-row['decoded_command_robot']))))
         previous = actual
     assert max(errors.values()) < 1e-5, errors
-    return dict(frames=len(rows), widths=sorted(widths), reset_frames=reset_frames, max_abs_errors=errors)
+    return dict(frames=len(rows), widths=sorted(widths), reset_frames=reset_frames,
+                max_abs_errors=errors, ideal_20ms_phase_max_abs_error=ideal_phase_error)
 
 
 if __name__ == '__main__':
