@@ -34,6 +34,11 @@ from s10_flat_m20_telemetry import install_telemetry
 from s10_flat_eval import configure_evaluation, actuator_effort_limits
 from s10_flat_phase_metrics import cases, score
 
+torch.backends.cuda.matmul.allow_tf32 = True
+torch.backends.cudnn.allow_tf32 = True
+torch.backends.cudnn.deterministic = False
+torch.backends.cudnn.benchmark = False
+
 
 def write(path, value):
     path.write_text(json.dumps(value, indent=2, allow_nan=False), encoding='utf-8')
