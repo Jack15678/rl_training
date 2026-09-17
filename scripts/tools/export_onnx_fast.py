@@ -177,6 +177,9 @@ def _attach_metadata(onnx_path: str, robot_cfg: dict, checkpoint_path: str) -> N
         metadata["link_names"] = _csv(robot_cfg["link_names"])
 
     model = onnx.load(onnx_path)
+    if robot_cfg is S10_CFG and model.graph.input[0].type.tensor_type.shape.dim[1].dim_value == 59:
+        metadata.update(observation_layout="s10_proprio57_phase_sin_cos",
+                        phase_cycle_time="0.6", policy_dt="0.02")
     for k, v in metadata.items():
         entry = onnx.StringStringEntryProto()
         entry.key = k
@@ -236,8 +239,8 @@ def main() -> None:
     actor = _build_actor(sd)
     action_dim = actor[-1].out_features  # Actor-only BC checkpoints have no exploration distribution.
     print(f"[INFO] obs_dim={obs_dim}  action_dim={action_dim}")
-    if args.robot == "s10" and (obs_dim not in (57, 174) or action_dim != 16):
-        raise ValueError(f"S10 checkpoint must be 57/174 -> 16, got {obs_dim} -> {action_dim}.")
+    if args.robot == "s10" and (obs_dim not in (57, 59, 174) or action_dim != 16):
+        raise ValueError(f"S10 checkpoint must be 57/59/174 -> 16, got {obs_dim} -> {action_dim}.")
 
     # --- build & load actor ---
     actor.eval()
