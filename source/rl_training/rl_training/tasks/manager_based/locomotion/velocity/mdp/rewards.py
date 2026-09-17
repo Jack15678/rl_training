@@ -1385,6 +1385,7 @@ def rotation_gait_status(
     target_height: float = 0.05,
     lin_vel_threshold: float = 0.5,
     ang_vel_threshold: float = 0.05,
+    use_gait_level: bool = True,
 ) -> torch.Tensor:
     """Reward alternating contact pattern during rotation.
 
@@ -1445,7 +1446,7 @@ def rotation_gait_status(
     # Reward is max of either valid pattern
     reward = torch.maximum(pattern_1, pattern_2)
     reward *= gate.float()
-    return reward * get_gait_level_tensor(env)
+    return reward * (get_gait_level_tensor(env) if use_gait_level else 1.0)
 
 
 class RotationGaitSymmetry(ManagerTermBase):
@@ -1500,6 +1501,7 @@ class RotationGaitSymmetry(ManagerTermBase):
         std: float,
         lin_vel_threshold: float,
         ang_vel_threshold: float,
+        use_gait_level: bool = True,
     ) -> torch.Tensor:
         # Update buffer with current contact state
         contact_time = self.contact_sensor.data.current_contact_time
@@ -1531,7 +1533,7 @@ class RotationGaitSymmetry(ManagerTermBase):
             reward = reward * (self.buffer_idx / self.buffer_size)
 
         reward *= gate.float()
-        return reward * get_gait_level_tensor(env)
+        return reward * (get_gait_level_tensor(env) if use_gait_level else 1.0)
     
 def bad_orientation_penalty(
     env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")

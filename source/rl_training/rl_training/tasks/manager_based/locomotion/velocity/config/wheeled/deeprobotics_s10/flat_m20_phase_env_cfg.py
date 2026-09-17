@@ -1,4 +1,4 @@
-"""Native M20 Flat plus a common clock; B adds three terms, C ungates yaw air time."""
+"""Native M20 Flat with phase; B adds three terms, C/D ungate selected native rewards."""
 
 from isaaclab.managers import ObservationTermCfg, RewardTermCfg, SceneEntityCfg
 from isaaclab.utils import configclass
@@ -60,6 +60,16 @@ class DeeproboticsS10FlatM20PhaseCEnvCfg(DeeproboticsS10FlatM20PhaseBEnvCfg):
     def __post_init__(self):
         super().__post_init__()
         self.rewards.feet_air_time_ang_z_M20.params["use_gait_level"] = False
+
+
+@configclass
+class DeeproboticsS10FlatM20PhaseDEnvCfg(DeeproboticsS10FlatM20PhaseBEnvCfg):
+    phase_group: str = "D"
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.rewards.rotation_gait_status.params["use_gait_level"] = False
+        self.rewards.rotation_gait_symmetry.params["use_gait_level"] = False
 
 
 @configclass

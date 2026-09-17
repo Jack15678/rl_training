@@ -8,7 +8,7 @@ from isaaclab.app import AppLauncher
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--mode', choices=('check', 'train', 'eval'), required=True)
-parser.add_argument('--group', choices=('A', 'B', 'C'), required=True)
+parser.add_argument('--group', choices=('A', 'B', 'C', 'D'), required=True)
 parser.add_argument('--output', required=True)
 parser.add_argument('--checkpoint')
 parser.add_argument('--num_envs', type=int, default=4096)
@@ -27,7 +27,8 @@ from rsl_rl.runners import OnPolicyRunner
 import rl_training.tasks
 from rl_training.tasks.manager_based.locomotion.velocity.config.wheeled.deeprobotics_s10.flat_m20_phase_env_cfg import (
     DeeproboticsS10FlatM20PhaseAEnvCfg, DeeproboticsS10FlatM20PhaseBEnvCfg,
-    DeeproboticsS10FlatM20PhaseCEnvCfg, DeeproboticsS10FlatM20PhasePPORunnerCfg)
+    DeeproboticsS10FlatM20PhaseCEnvCfg, DeeproboticsS10FlatM20PhaseDEnvCfg,
+    DeeproboticsS10FlatM20PhasePPORunnerCfg)
 from rl_training.tasks.manager_based.locomotion.velocity.config.wheeled.deeprobotics_s10.flat_m20_native_env_cfg import DeeproboticsS10FlatM20NativeEnvCfg
 from rl_training.tasks.manager_based.locomotion.velocity.mdp import rewards
 from cli_args import convert_rsl_rl_cfg_dict
@@ -54,7 +55,7 @@ def main():
     if args.mode == 'train':
         assert not (out/'ppo_telemetry.jsonl').exists(), 'Use a new output directory for each continuation'
     cfg = {'A': DeeproboticsS10FlatM20PhaseAEnvCfg, 'B': DeeproboticsS10FlatM20PhaseBEnvCfg,
-           'C': DeeproboticsS10FlatM20PhaseCEnvCfg}[args.group]()
+           'C': DeeproboticsS10FlatM20PhaseCEnvCfg, 'D': DeeproboticsS10FlatM20PhaseDEnvCfg}[args.group]()
     native = DeeproboticsS10FlatM20NativeEnvCfg()
     for name in ('commands', 'events', 'actions', 'terminations', 'curriculum'):
         assert getattr(cfg, name).to_dict() == getattr(native, name).to_dict(), name
@@ -75,6 +76,15 @@ def main():
         term = cfg.rewards.feet_air_time_ang_z_M20
         assert term.weight == 50. and term.params['threshold'] == .2
         assert term.params['foot_height_threshold'] == 0. and term.params['use_gait_level'] is False
+    if args.group == 'D':
+        diagonal_terms = {'rotation_gait_status', 'rotation_gait_symmetry'}
+        expected_changes.update(diagonal_terms)
+        baseline = DeeproboticsS10FlatM20PhaseBEnvCfg().rewards.to_dict()
+        assert {key for key in a if a[key] != baseline[key]} == diagonal_terms
+        for name, weight in (('rotation_gait_status', 2.), ('rotation_gait_symmetry', 15.)):
+            term = getattr(cfg.rewards, name)
+            assert term.weight == weight and term.params['use_gait_level'] is False
+            assert term.params['lin_vel_threshold'] == .5 and term.params['ang_vel_threshold'] == .05
     assert set(changed) == expected_changes, changed
     assert rewards.gait_level == 0.
     cfg.seed = 42
@@ -167,7 +177,7 @@ def main():
             transitions=args.updates*4096*24, train_seconds=time.perf_counter()-started, checkpoint=checkpoint))
         print('PHASE_TRAIN_COMPLETE', args.group, flush=True)
     elif args.mode == 'check':
-        if args.group in ('B', 'C'):
+        if args.group in ('B', 'C', 'D'):
             term = raw.command_manager.get_term('base_velocity')
             saved = term.vel_command_b.clone()
             config = raw.reward_manager.get_term_cfg('phase_foot_trajectory_exp')
@@ -220,7 +230,9 @@ def evaluate(env, policy, out):
         alive[ids] = False
         return original_reset(ids)
     raw._reset_idx = reset
-    history = {key: [] for key in ('velocity', 'yaw', 'wheel_xy', 'valid', 'position', 'joint_pos', 'joint_vel')}
+    contact_ids = contact.find_bodies(['fl_wheel', 'fr_wheel', 'hl_wheel', 'hr_wheel'], preserve_order=True)[0]
+    history = {key: [] for key in ('velocity', 'yaw', 'wheel_xy', 'wheel_z', 'wheel_contact',
+                                 'valid', 'position', 'joint_pos', 'joint_vel')}
     samples, actions = [], []
     initial = dict(root=robot.data.root_state_w.cpu().numpy().copy(), q=robot.data.joint_pos.cpu().numpy().copy())
     for step in range(1900):
@@ -240,6 +252,8 @@ def evaluate(env, policy, out):
         d = robot.data
         values = dict(velocity=torch.cat((d.root_lin_vel_b[:, :2], d.root_ang_vel_b[:, 2:3]), -1),
             yaw=d.heading_w, wheel_xy=d.body_pos_w[:, ids, :2]-raw.scene.env_origins[:, None, :2],
+            wheel_z=d.body_pos_w[:, ids, 2]-raw.scene.env_origins[:, None, 2],
+            wheel_contact=contact.data.current_contact_time[:, contact_ids] > 0.,
             valid=alive.clone(), position=d.root_pos_w-raw.scene.env_origins,
             joint_pos=d.joint_pos, joint_vel=d.joint_vel)
         for key, value in values.items():
