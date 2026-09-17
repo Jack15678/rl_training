@@ -1302,8 +1302,9 @@ def feet_air_time_ang_z_cmd_M20(
     cmd_threshold: float = 0.1,
     foot_height_threshold: float = 0.05,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    use_gait_level: bool = True,
 ) -> torch.Tensor:
-    """Air-time reward gated by yaw command and minimum foot clearance."""
+    """Air-time reward gated by yaw/clearance, with optional terrain curriculum scaling."""
     contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
     asset: RigidObject = env.scene[asset_cfg.name]
 
@@ -1332,7 +1333,7 @@ def feet_air_time_ang_z_cmd_M20(
 
     cmd_ang_z = torch.abs(env.command_manager.get_command(command_name)[:, 2])
     reward *= cmd_ang_z > cmd_threshold
-    return reward * get_gait_level_tensor(env)
+    return reward * (get_gait_level_tensor(env) if use_gait_level else 1.0)
 
 def feet_air_time_including_ang_z(
     env: ManagerBasedRLEnv, command_name: str, sensor_cfg: SceneEntityCfg, threshold: float

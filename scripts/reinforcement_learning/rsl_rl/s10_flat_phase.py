@@ -1,4 +1,4 @@
-"""Bounded phase experiment: zero-PPO check, 500 native PPO updates, fixed evaluation."""
+"""Bounded phase experiment: zero-PPO check, fresh/resumed native PPO, fixed evaluation."""
 import argparse
 import json
 from pathlib import Path
@@ -8,11 +8,12 @@ from isaaclab.app import AppLauncher
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--mode', choices=('check', 'train', 'eval'), required=True)
-parser.add_argument('--group', choices=('A', 'B'), required=True)
+parser.add_argument('--group', choices=('A', 'B', 'C'), required=True)
 parser.add_argument('--output', required=True)
 parser.add_argument('--checkpoint')
 parser.add_argument('--num_envs', type=int, default=4096)
 parser.add_argument('--steps', type=int, default=1100)
+parser.add_argument('--updates', type=int, default=500, help='Additional PPO updates, including when resuming')
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
 app = AppLauncher(args).app
@@ -25,7 +26,8 @@ from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
 from rsl_rl.runners import OnPolicyRunner
 import rl_training.tasks
 from rl_training.tasks.manager_based.locomotion.velocity.config.wheeled.deeprobotics_s10.flat_m20_phase_env_cfg import (
-    DeeproboticsS10FlatM20PhaseAEnvCfg, DeeproboticsS10FlatM20PhaseBEnvCfg, DeeproboticsS10FlatM20PhasePPORunnerCfg)
+    DeeproboticsS10FlatM20PhaseAEnvCfg, DeeproboticsS10FlatM20PhaseBEnvCfg,
+    DeeproboticsS10FlatM20PhaseCEnvCfg, DeeproboticsS10FlatM20PhasePPORunnerCfg)
 from rl_training.tasks.manager_based.locomotion.velocity.config.wheeled.deeprobotics_s10.flat_m20_native_env_cfg import DeeproboticsS10FlatM20NativeEnvCfg
 from rl_training.tasks.manager_based.locomotion.velocity.mdp import rewards
 from cli_args import convert_rsl_rl_cfg_dict
@@ -33,6 +35,7 @@ from onnx_actor_warmstart import warmstart_actor_mlp, load_onnx_gemm_parameters
 from s10_flat_m20_telemetry import install_telemetry
 from s10_flat_eval import configure_evaluation, actuator_effort_limits
 from s10_flat_phase_metrics import cases, score
+from s10_flat_ef import verify_continuation
 
 torch.backends.cuda.matmul.allow_tf32 = True
 torch.backends.cudnn.allow_tf32 = True
@@ -47,7 +50,11 @@ def write(path, value):
 def main():
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
-    cfg = (DeeproboticsS10FlatM20PhaseAEnvCfg if args.group == 'A' else DeeproboticsS10FlatM20PhaseBEnvCfg)()
+    assert args.updates > 0 and args.updates % 100 == 0
+    if args.mode == 'train':
+        assert not (out/'ppo_telemetry.jsonl').exists(), 'Use a new output directory for each continuation'
+    cfg = {'A': DeeproboticsS10FlatM20PhaseAEnvCfg, 'B': DeeproboticsS10FlatM20PhaseBEnvCfg,
+           'C': DeeproboticsS10FlatM20PhaseCEnvCfg}[args.group]()
     native = DeeproboticsS10FlatM20NativeEnvCfg()
     for name in ('commands', 'events', 'actions', 'terminations', 'curriculum'):
         assert getattr(cfg, name).to_dict() == getattr(native, name).to_dict(), name
@@ -60,7 +67,15 @@ def main():
     assert all(a.min_delay == 0 and a.max_delay == 2 for a in cfg.scene.robot.actuators.values())
     a, b = cfg.rewards.to_dict(), native.rewards.to_dict()
     changed = [name for name in a if a[name] != b.get(name)]
-    assert set(changed) == (set() if args.group == 'A' else {'phase_foot_trajectory_exp', 'joint_pos_limits', 'action_rate_l2'}), changed
+    expected_changes = set() if args.group == 'A' else {'phase_foot_trajectory_exp', 'joint_pos_limits', 'action_rate_l2'}
+    if args.group == 'C':
+        expected_changes.add('feet_air_time_ang_z_M20')
+        baseline = DeeproboticsS10FlatM20PhaseBEnvCfg().rewards.to_dict()
+        assert {key for key in a if a[key] != baseline[key]} == {'feet_air_time_ang_z_M20'}
+        term = cfg.rewards.feet_air_time_ang_z_M20
+        assert term.weight == 50. and term.params['threshold'] == .2
+        assert term.params['foot_height_threshold'] == 0. and term.params['use_gait_level'] is False
+    assert set(changed) == expected_changes, changed
     assert rewards.gait_level == 0.
     cfg.seed = 42
     cfg.scene.num_envs = args.num_envs
@@ -83,6 +98,7 @@ def main():
     agent = DeeproboticsS10FlatM20PhasePPORunnerCfg()
     agent.seed = 42
     agent.run_name = args.group
+    agent.max_iterations = args.updates
     train_cfg = convert_rsl_rl_cfg_dict(agent.to_dict())
     train_cfg['obs_groups'] = {'actor': ['policy'], 'critic': ['critic']}
     dump_yaml(str(out/'agent.yaml'), agent)
@@ -91,8 +107,15 @@ def main():
     torch.manual_seed(42)
     runner = OnPolicyRunner(env, train_cfg, log_dir=str(out) if args.mode == 'train' else None, device=cfg.sim.device)
     alg = runner.alg
-    if args.mode == 'eval' and args.checkpoint:
+    if args.checkpoint:
         runner.load(args.checkpoint)
+        if args.mode != 'eval':
+            runner.current_learning_iteration += 1
+            alg.learning_rate = alg.optimizer.param_groups[0]['lr']
+            restored = alg.save()
+            restored.update(iter=runner.current_learning_iteration, infos=None)
+            verify_continuation(args.checkpoint, restored, out/'restoration_check.json')
+            torch.save(restored, out/'resume_start.pt')
     else:
         warmstart_actor_mlp('pretrained/s10/policy.onnx', alg.actor.mlp)
     obs = env.get_observations()
@@ -102,8 +125,11 @@ def main():
     audit = dict(group=args.group, mode=args.mode, num_envs=raw.num_envs, dimensions=[59, 62, 16],
         physics_dt=cfg.sim.dt, decimation=cfg.decimation, cycle_time=cfg.phase_cycle_time,
         changed_reward_terms=changed, gait_level=rewards.gait_level,
+        checkpoint=args.checkpoint, start_updates=runner.current_learning_iteration,
+        requested_additional_updates=args.updates if args.mode == 'train' else 0,
+        learning_rate=alg.learning_rate,
         reward_terms={name:raw.reward_manager.get_term_cfg(name).weight for name in raw.reward_manager.active_terms})
-    if args.mode != 'eval':
+    if args.mode != 'eval' and not args.checkpoint:
         layers = [m for m in alg.actor.mlp.modules() if isinstance(m, torch.nn.Linear)]
         for i, (layer, (w, bias)) in enumerate(zip(layers, load_onnx_gemm_parameters('pretrained/s10/policy.onnx'), strict=True)):
             actual = layer.weight[:, :57] if i == 0 else layer.weight
@@ -121,22 +147,27 @@ def main():
     print('PHASE_STARTUP_PASSED', json.dumps(audit), flush=True)
     if args.mode == 'train':
         assert raw.num_envs == 4096
-        state = alg.save()
-        state.update(iter=0, infos={'completed_updates': 0})
-        torch.save(state, out/'warmstart.pt')
+        start_updates = runner.current_learning_iteration
+        final_updates = start_updates + args.updates
+        if not args.checkpoint:
+            state = alg.save()
+            state.update(iter=0, infos={'completed_updates': 0})
+            torch.save(state, out/'warmstart.pt')
         install_telemetry(runner, raw, out, checkpoint_interval=100)
-        runner.save = lambda *a, **kw: None  # Telemetry saves exactly 100/200/300/400/500 completed updates.
+        runner.save = lambda *a, **kw: None  # Telemetry saves each completed block of 100 updates.
         started = time.perf_counter()
-        runner.learn(num_learning_iterations=500, init_at_random_ep_len=True)
+        runner.learn(num_learning_iterations=args.updates, init_at_random_ep_len=True)
         rows = [json.loads(line) for line in (out/'ppo_telemetry.jsonl').read_text().splitlines()]
-        assert len(rows) == 500 and rows[-1]['completed_updates'] == 500
-        state = torch.load(out/'model_499.pt', map_location='cpu', weights_only=False)
-        assert state['iter'] == 499
-        write(out/'complete.json', dict(completed_updates=500, transitions=500*4096*24,
-            train_seconds=time.perf_counter()-started, checkpoint='model_499.pt'))
+        assert [row['completed_updates'] for row in rows] == list(range(start_updates+1, final_updates+1))
+        checkpoint = f'model_{final_updates-1}.pt'
+        state = torch.load(out/checkpoint, map_location='cpu', weights_only=False)
+        assert state['iter'] == final_updates-1
+        assert {int(v['step']) for v in state['optimizer_state_dict']['state'].values()} == {20*final_updates}
+        write(out/'complete.json', dict(completed_updates=final_updates, added_updates=args.updates,
+            transitions=args.updates*4096*24, train_seconds=time.perf_counter()-started, checkpoint=checkpoint))
         print('PHASE_TRAIN_COMPLETE', args.group, flush=True)
     elif args.mode == 'check':
-        if args.group == 'B':
+        if args.group in ('B', 'C'):
             term = raw.command_manager.get_term('base_velocity')
             saved = term.vel_command_b.clone()
             config = raw.reward_manager.get_term_cfg('phase_foot_trajectory_exp')
