@@ -49,8 +49,15 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     cfg = (DeeproboticsS10FlatM20PhaseAEnvCfg if args.group == 'A' else DeeproboticsS10FlatM20PhaseBEnvCfg)()
     native = DeeproboticsS10FlatM20NativeEnvCfg()
-    for name in ('sim', 'commands', 'events', 'actions', 'terminations', 'curriculum'):
+    for name in ('commands', 'events', 'actions', 'terminations', 'curriculum'):
         assert getattr(cfg, name).to_dict() == getattr(native, name).to_dict(), name
+    sim, native_sim = cfg.sim.to_dict(), native.sim.to_dict()
+    assert {k for k in sim if sim[k] != native_sim[k]} == {'dt', 'render_interval'}
+    assert cfg.sim.dt == .0025 and cfg.decimation == 8
+    assert cfg.sim.dt * cfg.decimation == native.sim.dt * native.decimation == .02
+    assert cfg.scene.contact_forces.update_period == cfg.sim.dt
+    assert cfg.scene.contact_forces.history_length == cfg.decimation
+    assert all(a.min_delay == 0 and a.max_delay == 2 for a in cfg.scene.robot.actuators.values())
     a, b = cfg.rewards.to_dict(), native.rewards.to_dict()
     changed = [name for name in a if a[name] != b.get(name)]
     assert set(changed) == (set() if args.group == 'A' else {'phase_foot_trajectory_exp', 'joint_pos_limits', 'action_rate_l2'}), changed

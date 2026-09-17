@@ -27,6 +27,13 @@ class DeeproboticsS10FlatM20PhaseAEnvCfg(DeeproboticsS10FlatM20NativeEnvCfg):
 
     def __post_init__(self):
         super().__post_init__()
+        self.sim.dt = .0025
+        self.decimation = 8  # Approved S10 integration step; policy remains at 50 Hz.
+        self.sim.render_interval = self.decimation
+        self.scene.contact_forces.update_period = self.sim.dt
+        self.scene.contact_forces.history_length = self.decimation
+        for actuator in self.scene.robot.actuators.values():
+            actuator.max_delay = 2  # Preserve the native maximum physical delay of 5 ms.
         for group in (self.observations.policy, self.observations.critic):
             group.phase = ObservationTermCfg(func=mdp.phase, params={"cycle_time": self.phase_cycle_time})
 
