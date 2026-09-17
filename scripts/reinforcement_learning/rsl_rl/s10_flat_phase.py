@@ -8,7 +8,7 @@ from isaaclab.app import AppLauncher
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--mode', choices=('check', 'train', 'eval'), required=True)
-parser.add_argument('--group', choices=('A', 'B', 'C', 'D'), required=True)
+parser.add_argument('--group', choices=('A', 'B', 'C', 'D', 'E'), required=True)
 parser.add_argument('--output', required=True)
 parser.add_argument('--checkpoint')
 parser.add_argument('--num_envs', type=int, default=4096)
@@ -28,6 +28,7 @@ import rl_training.tasks
 from rl_training.tasks.manager_based.locomotion.velocity.config.wheeled.deeprobotics_s10.flat_m20_phase_env_cfg import (
     DeeproboticsS10FlatM20PhaseAEnvCfg, DeeproboticsS10FlatM20PhaseBEnvCfg,
     DeeproboticsS10FlatM20PhaseCEnvCfg, DeeproboticsS10FlatM20PhaseDEnvCfg,
+    DeeproboticsS10FlatM20PhaseEEnvCfg,
     DeeproboticsS10FlatM20PhasePPORunnerCfg)
 from rl_training.tasks.manager_based.locomotion.velocity.config.wheeled.deeprobotics_s10.flat_m20_native_env_cfg import DeeproboticsS10FlatM20NativeEnvCfg
 from rl_training.tasks.manager_based.locomotion.velocity.mdp import rewards
@@ -55,7 +56,8 @@ def main():
     if args.mode == 'train':
         assert not (out/'ppo_telemetry.jsonl').exists(), 'Use a new output directory for each continuation'
     cfg = {'A': DeeproboticsS10FlatM20PhaseAEnvCfg, 'B': DeeproboticsS10FlatM20PhaseBEnvCfg,
-           'C': DeeproboticsS10FlatM20PhaseCEnvCfg, 'D': DeeproboticsS10FlatM20PhaseDEnvCfg}[args.group]()
+           'C': DeeproboticsS10FlatM20PhaseCEnvCfg, 'D': DeeproboticsS10FlatM20PhaseDEnvCfg,
+           'E': DeeproboticsS10FlatM20PhaseEEnvCfg}[args.group]()
     native = DeeproboticsS10FlatM20NativeEnvCfg()
     for name in ('commands', 'events', 'actions', 'terminations', 'curriculum'):
         assert getattr(cfg, name).to_dict() == getattr(native, name).to_dict(), name
@@ -76,15 +78,30 @@ def main():
         term = cfg.rewards.feet_air_time_ang_z_M20
         assert term.weight == 50. and term.params['threshold'] == .2
         assert term.params['foot_height_threshold'] == 0. and term.params['use_gait_level'] is False
-    if args.group == 'D':
+    if args.group in ('D', 'E'):
         diagonal_terms = {'rotation_gait_status', 'rotation_gait_symmetry'}
         expected_changes.update(diagonal_terms)
-        baseline = DeeproboticsS10FlatM20PhaseBEnvCfg().rewards.to_dict()
-        assert {key for key in a if a[key] != baseline[key]} == diagonal_terms
+        if args.group == 'D':
+            baseline = DeeproboticsS10FlatM20PhaseBEnvCfg().rewards.to_dict()
+            assert {key for key in a if a[key] != baseline[key]} == diagonal_terms
         for name, weight in (('rotation_gait_status', 2.), ('rotation_gait_symmetry', 15.)):
             term = getattr(cfg.rewards, name)
             assert term.weight == weight and term.params['use_gait_level'] is False
             assert term.params['lin_vel_threshold'] == .5 and term.params['ang_vel_threshold'] == .05
+    if args.group == 'E':
+        extra = {'feet_air_time_ang_z_M20', 'joint_mirror', 'stand_still'}
+        expected_changes.update(extra)
+        baseline = DeeproboticsS10FlatM20PhaseDEnvCfg().rewards.to_dict()
+        assert {key for key in a if a[key] != baseline[key]} == extra
+        term = cfg.rewards.feet_air_time_ang_z_M20
+        assert term.weight == 5. and term.params['use_gait_level'] is False
+        assert term.params['threshold'] == .15 and term.params['foot_height_threshold'] == .01
+        assert term.params['cmd_threshold'] == term.params['lateral_cmd_threshold'] == .1
+        assert cfg.rewards.feet_air_time is None
+        assert cfg.rewards.joint_mirror.weight == -.03
+        assert cfg.rewards.joint_mirror.params['use_gait_level'] is False
+        assert cfg.rewards.joint_mirror.params['command_name'] == 'base_velocity'
+        assert cfg.rewards.stand_still.func is rewards.stand_still_without_cmd
     assert set(changed) == expected_changes, changed
     assert rewards.gait_level == 0.
     cfg.seed = 42
@@ -177,7 +194,7 @@ def main():
             transitions=args.updates*4096*24, train_seconds=time.perf_counter()-started, checkpoint=checkpoint))
         print('PHASE_TRAIN_COMPLETE', args.group, flush=True)
     elif args.mode == 'check':
-        if args.group in ('B', 'C', 'D'):
+        if args.group in ('B', 'C', 'D', 'E'):
             term = raw.command_manager.get_term('base_velocity')
             saved = term.vel_command_b.clone()
             config = raw.reward_manager.get_term_cfg('phase_foot_trajectory_exp')

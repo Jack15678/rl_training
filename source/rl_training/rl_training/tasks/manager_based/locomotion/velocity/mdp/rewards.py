@@ -533,7 +533,12 @@ class GaitReward(ManagerTermBase):
         return torch.exp(-(se_act_0 + se_act_1) / self.std)
 
 
-def joint_mirror(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg, mirror_joints: list[list[str]]) -> torch.Tensor:
+def joint_mirror(
+    env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg, mirror_joints: list[list[str]],
+    use_gait_level: bool = True, command_name: str | None = None,
+    lateral_cmd_threshold: float = 0.1, yaw_cmd_threshold: float = 0.1,
+) -> torch.Tensor:
+    """Diagonal joint alignment cost; optionally restrict it to lateral/yaw commands."""
     # extract the used quantities (to enable type-hinting)
     asset: Articulation = env.scene[asset_cfg.name]
     if not hasattr(env, "joint_mirror_joints_cache") or env.joint_mirror_joints_cache is None:
@@ -552,7 +557,10 @@ def joint_mirror(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg, mirror_joint
         reward += diff
     reward *= 1 / len(mirror_joints) if len(mirror_joints) > 0 else 0
     reward *= torch.clamp(-env.scene["robot"].data.projected_gravity_b[:, 2], 0, 0.7) / 0.7
-    return reward * get_gait_level_tensor(env)
+    if command_name is not None:
+        command = env.command_manager.get_command(command_name)
+        reward *= (command[:, 1].abs() > lateral_cmd_threshold) | (command[:, 2].abs() > yaw_cmd_threshold)
+    return reward * (get_gait_level_tensor(env) if use_gait_level else 1.0)
 
 
 def action_mirror(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg, mirror_joints: list[list[str]]) -> torch.Tensor:
@@ -1303,8 +1311,9 @@ def feet_air_time_ang_z_cmd_M20(
     foot_height_threshold: float = 0.05,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
     use_gait_level: bool = True,
+    lateral_cmd_threshold: float | None = None,
 ) -> torch.Tensor:
-    """Air-time reward gated by yaw/clearance, with optional terrain curriculum scaling."""
+    """Landing air-time reward with clearance; optionally include lateral commands."""
     contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
     asset: RigidObject = env.scene[asset_cfg.name]
 
@@ -1324,6 +1333,11 @@ def feet_air_time_ang_z_cmd_M20(
 
     ground_height = state["ground_height"].to(device=foot_height.device)
     max_air_height = state["max_air_height"].to(device=foot_height.device)
+    if hasattr(env, "episode_length_buf"):
+        # A reset must not credit a landing with the previous episode's peak height.
+        reset = (env.episode_length_buf <= 1).unsqueeze(1)
+        ground_height = torch.where(reset, foot_height, ground_height)
+        max_air_height = torch.where(reset, foot_height, max_air_height)
     max_air_height = torch.where(in_contact, max_air_height, torch.maximum(max_air_height, foot_height))
     cleared_ground = (max_air_height - ground_height) > foot_height_threshold
     reward = torch.sum((last_air_time - threshold) * first_contact * cleared_ground, dim=1)
@@ -1331,8 +1345,11 @@ def feet_air_time_ang_z_cmd_M20(
     state["ground_height"] = torch.where(in_contact, foot_height, ground_height)
     state["max_air_height"] = torch.where(in_contact, foot_height, max_air_height)
 
-    cmd_ang_z = torch.abs(env.command_manager.get_command(command_name)[:, 2])
-    reward *= cmd_ang_z > cmd_threshold
+    command = env.command_manager.get_command(command_name)
+    gate = command[:, 2].abs() > cmd_threshold
+    if lateral_cmd_threshold is not None:
+        gate |= command[:, 1].abs() > lateral_cmd_threshold
+    reward *= gate
     return reward * (get_gait_level_tensor(env) if use_gait_level else 1.0)
 
 def feet_air_time_including_ang_z(

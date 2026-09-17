@@ -1,4 +1,4 @@
-"""Native M20 Flat with phase; B adds three terms, C/D ungate selected native rewards."""
+"""Native M20 Flat with phase and explicit reward variants B/C/D/E."""
 
 from isaaclab.managers import ObservationTermCfg, RewardTermCfg, SceneEntityCfg
 from isaaclab.utils import configclass
@@ -70,6 +70,27 @@ class DeeproboticsS10FlatM20PhaseDEnvCfg(DeeproboticsS10FlatM20PhaseBEnvCfg):
         super().__post_init__()
         self.rewards.rotation_gait_status.params["use_gait_level"] = False
         self.rewards.rotation_gait_symmetry.params["use_gait_level"] = False
+
+
+@configclass
+class DeeproboticsS10FlatM20PhaseEEnvCfg(DeeproboticsS10FlatM20PhaseDEnvCfg):
+    """D plus lateral/yaw air-time and weak diagonal alignment, without duplicate landing rewards."""
+    phase_group: str = "E"
+
+    def __post_init__(self):
+        super().__post_init__()
+        air = self.rewards.feet_air_time_ang_z_M20
+        air.weight = 5.
+        air.params.update(use_gait_level=False, lateral_cmd_threshold=.1, cmd_threshold=.1,
+                          threshold=.15, foot_height_threshold=.01)
+        # The native feet_air_time is the same landing-time signal without clearance.
+        self.rewards.feet_air_time = None
+        self.rewards.joint_mirror.params.update(
+            use_gait_level=False, command_name="base_velocity", lateral_cmd_threshold=.1, yaw_cmd_threshold=.1)
+        legs = SceneEntityCfg("robot", joint_names=self.leg_joint_names, preserve_order=True)
+        self.rewards.stand_still = RewardTermCfg(
+            func=mdp.stand_still_without_cmd, weight=-1.,
+            params=dict(command_name="base_velocity", command_threshold=.06, asset_cfg=legs))
 
 
 @configclass

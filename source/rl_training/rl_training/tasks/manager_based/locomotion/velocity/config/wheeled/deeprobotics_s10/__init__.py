@@ -1,6 +1,6 @@
 import gymnasium as gym
 
-for group in ("A", "B", "C", "D"):
+for group in ("A", "B", "C", "D", "E"):
     gym.register(
         id=f"Flat-M20-Phase{group}-59D-Deeprobotics-S10-v0",
         entry_point="isaaclab.envs:ManagerBasedRLEnv", disable_env_checker=True,
