@@ -214,7 +214,7 @@ def main():
             configs = [config]
             if args.group == 'E':
                 configs.append(raw.reward_manager.get_term_cfg('rotation_gait_status'))
-                assert 'rotation_gait_symmetry' not in raw.reward_manager.active_terms
+                assert raw.reward_manager.get_term_cfg('rotation_gait_symmetry').weight == 0.
             for command, active in (((0., 0., 0.), False), ((.75, 0., 0.), False),
                                     ((0., .25, 0.), True), ((0., 0., .5), True),
                                     ((.75, .25, .5), True), ((-.75, -.25, -.5), True)):
