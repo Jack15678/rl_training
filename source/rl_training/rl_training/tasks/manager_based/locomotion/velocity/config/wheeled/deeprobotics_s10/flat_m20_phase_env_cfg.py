@@ -79,7 +79,15 @@ class DeeproboticsS10FlatM20PhaseEEnvCfg(DeeproboticsS10FlatM20PhaseDEnvCfg):
 
     def __post_init__(self):
         super().__post_init__()
-        self.rewards.rotation_gait_status.params["target_height"] = .035
+        wheels = ["fl_wheel", "fr_wheel", "hl_wheel", "hr_wheel"]
+        self.rewards.rotation_gait_status = RewardTermCfg(
+            func=mdp.phase_diagonal_lift, weight=2., params=dict(
+                command_name="base_velocity", cycle_time=self.phase_cycle_time,
+                gait_psi=.06, height_std=.03, command_threshold=.1,
+                asset_cfg=SceneEntityCfg("robot", body_names=wheels, preserve_order=True),
+                sensor_cfg=SceneEntityCfg("contact_forces", body_names=wheels, preserve_order=True)))
+        self.rewards.rotation_gait_symmetry.weight = 0.
+        self.rewards.track_ang_vel_z_exp.params["std"] = .35
         air = self.rewards.feet_air_time_ang_z_M20
         air.weight = 5.
         air.params.update(use_gait_level=False, lateral_cmd_threshold=.1, cmd_threshold=.1,

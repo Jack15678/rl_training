@@ -84,17 +84,23 @@ def main():
         if args.group == 'D':
             baseline = DeeproboticsS10FlatM20PhaseBEnvCfg().rewards.to_dict()
             assert {key for key in a if a[key] != baseline[key]} == diagonal_terms
-        for name, weight in (('rotation_gait_status', 2.), ('rotation_gait_symmetry', 15.)):
-            term = getattr(cfg.rewards, name)
-            assert term.weight == weight and term.params['use_gait_level'] is False
-            assert term.params['lin_vel_threshold'] == .5 and term.params['ang_vel_threshold'] == .05
+            for name, weight in (('rotation_gait_status', 2.), ('rotation_gait_symmetry', 15.)):
+                term = getattr(cfg.rewards, name)
+                assert term.weight == weight and term.params['use_gait_level'] is False
+                assert term.params['lin_vel_threshold'] == .5 and term.params['ang_vel_threshold'] == .05
     if args.group == 'E':
         posture_terms = {'hipx_joint_pos_penalty', 'hipy_joint_pos_penalty', 'knee_joint_pos_penalty'}
-        extra = {'feet_air_time_ang_z_M20', 'joint_mirror', 'stand_still'} | posture_terms
+        extra = {'feet_air_time_ang_z_M20', 'joint_mirror', 'stand_still', 'track_ang_vel_z_exp'} | posture_terms
         expected_changes.update(extra)
         baseline = DeeproboticsS10FlatM20PhaseDEnvCfg().rewards.to_dict()
-        assert {key for key in a if a[key] != baseline[key]} == extra | {'rotation_gait_status'}
-        assert cfg.rewards.rotation_gait_status.params['target_height'] == .035
+        assert {key for key in a if a[key] != baseline[key]} == extra | diagonal_terms
+        diagonal = cfg.rewards.rotation_gait_status
+        assert diagonal.func is rewards.phase_diagonal_lift and diagonal.weight == 2.
+        assert diagonal.params['gait_psi'] == .06 and diagonal.params['height_std'] == .03
+        assert diagonal.params['command_threshold'] == .1 and diagonal.params['cycle_time'] == .6
+        assert cfg.rewards.rotation_gait_symmetry.weight == 0.
+        assert cfg.rewards.track_ang_vel_z_exp.params['std'] == .35
+        assert cfg.rewards.track_ang_vel_z_exp.weight == 3.
         term = cfg.rewards.feet_air_time_ang_z_M20
         assert term.weight == 5. and term.params['use_gait_level'] is False
         assert term.params['threshold'] == .15 and term.params['foot_height_threshold'] == .01
@@ -205,12 +211,18 @@ def main():
             term = raw.command_manager.get_term('base_velocity')
             saved = term.vel_command_b.clone()
             config = raw.reward_manager.get_term_cfg('phase_foot_trajectory_exp')
+            configs = [config]
+            if args.group == 'E':
+                configs.append(raw.reward_manager.get_term_cfg('rotation_gait_status'))
+                assert 'rotation_gait_symmetry' not in raw.reward_manager.active_terms
             for command, active in (((0., 0., 0.), False), ((.75, 0., 0.), False),
                                     ((0., .25, 0.), True), ((0., 0., .5), True),
                                     ((.75, .25, .5), True), ((-.75, -.25, -.5), True)):
                 term.vel_command_b[:] = torch.tensor(command, device=raw.device)
-                value = config.func(raw, **config.params)
-                assert bool((value > 0).any()) == active, command
+                for config in configs:
+                    value = config.func(raw, **config.params)
+                    assert torch.isfinite(value).all() and ((value >= 0) & (value <= 1.)).all()
+                    assert bool((value > 0).any()) == active, command
             term.vel_command_b[:] = saved
         robot = raw.scene['robot']
         limits = actuator_effort_limits(robot)

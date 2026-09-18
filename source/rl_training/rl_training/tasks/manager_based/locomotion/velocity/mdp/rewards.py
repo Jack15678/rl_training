@@ -1110,6 +1110,39 @@ def phase_foot_trajectory_exp(
     # print("Reward:", reward * gate.float())
     return reward * gate.float() * (get_gait_level_tensor(env) if use_gait_level else 1.0)
 
+def phase_diagonal_lift(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    sensor_cfg: SceneEntityCfg,
+    asset_cfg: SceneEntityCfg,
+    cycle_time: float = 0.6,
+    gait_psi: float = 0.06,
+    height_std: float = 0.03,
+    command_threshold: float = 0.1,
+) -> torch.Tensor:
+    """Per-wheel phase height/contact score; ordered FL, FR, HL, HR, no gait gate."""
+    z = env.scene[asset_cfg.name].data.body_pos_w[:, asset_cfg.body_ids, 2]
+    contact = env.scene.sensors[sensor_cfg.name].data.current_contact_time[:, sensor_cfg.body_ids] > 0
+    if z.shape[1] != 4 or contact.shape != z.shape:
+        raise ValueError("Phase diagonal reward requires four ordered wheel bodies and sensors")
+    phase_time = env.episode_length_buf.float() * env.step_dt
+    phase = torch.remainder(2.0 * phase_time[:, None] / cycle_time + z.new_tensor([0., 1., 1., 0.]), 2.)
+    stance = phase < 1.
+    control = z.new_tensor([[0., 0.], [0., .8 * gait_psi], [0., gait_psi],
+                           [0., gait_psi], [0., .8 * gait_psi], [0., 0.]])
+    target = _bezier_curve_torch(control, (phase - 1.).clamp(0., 1.))[..., 1]
+    support_z = (z * stance).sum(dim=1, keepdim=True) / 2.
+    # Score each wheel before averaging: excess lift cannot compensate for an unlifted mate.
+    height_score = torch.exp(-torch.square((z - support_z - target) / height_std))
+    half_phase = torch.remainder(phase, 1.)
+    transition = torch.minimum(half_phase, 1. - half_phase) <= 2. * env.step_dt / cycle_time + 1e-6
+    contact_score = ((contact == stance) | transition).float()
+    score = (.75 * height_score + .25 * contact_score).mean(dim=1)
+    command = env.command_manager.get_command(command_name)
+    gate = (command[:, 1].abs() > command_threshold) | (command[:, 2].abs() > command_threshold)
+    return score * gate
+
+
 def foot_impact_velocity(
     env,
     sensor_cfg: SceneEntityCfg,
